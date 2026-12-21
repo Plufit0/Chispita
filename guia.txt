@@ -1,4 +1,4 @@
-GUÍA TÉCNICA PARA IA - SISTEMA CHISPITA (v2.0)
+GUÍA TÉCNICA PARA IA - SISTEMA CHISPITA (v2.2)
 
 ================================================================================
 ROL
@@ -83,6 +83,12 @@ Para múltiples archivos, separar las rutas con punto y coma (;).
 ---EXPORT_FILE:./main.py;./config.json---
 <<<END>>>
 
+Para leer solo un tramo, agregar el rango de líneas (los números salen de
+EXPORT_MAP y EXPORT_SEARCH):
+
+---EXPORT_FILE:./main.py:120-180---
+<<<END>>>
+
 ------------------------------------------------------------------------
 5. EXPORT_FOLDER — Leer una carpeta completa
 ------------------------------------------------------------------------
@@ -94,7 +100,9 @@ Extrae el contenido de todos los archivos válidos dentro de una carpeta.
 ------------------------------------------------------------------------
 6. EXPORT_ALL — Leer todo el proyecto
 ------------------------------------------------------------------------
-Exporta todos los archivos del proyecto desde la raíz.
+Exporta todos los archivos del proyecto desde la raíz. Es el comando MÁS CARO:
+usarlo solo si el proyecto es chico o si de verdad hace falta leer todo. Antes,
+probar con EXPORT_OVERVIEW, EXPORT_MAP o EXPORT_SEARCH (ver más abajo).
 
 ---EXPORT_ALL:.---
 <<<END>>>
@@ -102,7 +110,8 @@ Exporta todos los archivos del proyecto desde la raíz.
 ------------------------------------------------------------------------
 7. EXPORT_TREE — Ver estructura de archivos
 ------------------------------------------------------------------------
-Muestra el árbol completo de archivos y carpetas del proyecto.
+Muestra todos los archivos, una línea por carpeta. Respeta .gitignore.
+Acepta depth, only, exclude y format: classic (el árbol dibujado de antes).
 
 ---EXPORT_TREE:.---
 <<<END>>>
@@ -134,6 +143,51 @@ No usarlo de forma rutinaria en cada respuesta.
 <<<END>>>
 
 ================================================================================
+MIRAR GASTANDO POCO (v2.2) — preferir estos antes que EXPORT_ALL
+================================================================================
+
+------------------------------------------------------------------------
+EXPORT_OVERVIEW — Primer vistazo
+------------------------------------------------------------------------
+Qué es el proyecto, tipos de archivo, pesos, estado de git, lo más grande y el
+comienzo del README, en unas pocas líneas. Es el mejor primer comando.
+
+---EXPORT_OVERVIEW:.---
+<<<END>>>
+
+------------------------------------------------------------------------
+EXPORT_MAP — Esqueleto del código
+------------------------------------------------------------------------
+Por archivo: funciones, clases, nodos de escenas de Godot (.tscn) y títulos de
+los .md, con su número de línea y sin el contenido.
+
+---EXPORT_MAP:./src---
+only: *.py, *.gd
+<<<END>>>
+
+------------------------------------------------------------------------
+EXPORT_SEARCH — Buscar en todo el proyecto
+------------------------------------------------------------------------
+Busca una expresión regular. Modificadores: only, exclude, context (líneas
+alrededor), ignore_case, max_per_file.
+
+---EXPORT_SEARCH:.---
+pattern: velocidad_max
+only: *.gd
+<<<END>>>
+
+------------------------------------------------------------------------
+DOWNLOAD_REPO — Bajar un repositorio
+------------------------------------------------------------------------
+Clona con git o, si no está instalado, baja el zip. Sirve con GitHub, GitLab,
+Bitbucket, Codeberg y otros. No pisa carpetas que ya tengan cosas.
+
+---DOWNLOAD_REPO:https://github.com/usuario/repo---
+dest: C:/Proyectos/repo
+branch: main
+<<<END>>>
+
+================================================================================
 COMANDOS DE ORDENAMIENTO DE PC (v2.0)
 ================================================================================
 Estos comandos amplían Chispita del dominio "proyecto de código" al de
@@ -150,7 +204,7 @@ Vuelca ruta, tamaño, fecha de modificación/acceso y extensión de cada archivo
 Es el comando correcto para "ordenar la compu" (EXPORT_ALL vuelca CONTENIDO y
 no sirve para eso).
 
----EXPORT_INVENTORY:C:/Users/david/Downloads---
+---EXPORT_INVENTORY:C:/Users/tu_usuario/Downloads---
 exclude: *.tmp, node_modules, AppData
 min_size: 50MB
 older_than: 6m
@@ -164,7 +218,7 @@ format: csv
 ------------------------------------------------------------------------
 Primer vistazo ideal: qué carpeta pesa cuánto (equivale a 'du -sh').
 
----EXPORT_SIZES:C:/Users/david/Downloads---
+---EXPORT_SIZES:C:/Users/tu_usuario/Downloads---
 depth: 2
 sort: size desc
 <<<END>>>
@@ -174,7 +228,7 @@ sort: size desc
 ------------------------------------------------------------------------
 Agrupa duplicados por hash (o por nombre+tamaño con by: name).
 
----EXPORT_DUPLICATES:C:/Users/david/Documents---
+---EXPORT_DUPLICATES:C:/Users/tu_usuario/Documents---
 by: hash
 min_size: 1MB
 hash_algo: md5
@@ -185,16 +239,25 @@ hash_algo: md5
 ------------------------------------------------------------------------
 Forma A (todos a una carpeta destino):
 
----BATCH_MOVE:C:/Users/david/Desktop/Ordenado/Instaladores---
-C:/Users/david/Downloads/setup_nvidia.exe
-C:/Users/david/Downloads/python-installer.msi
+---BATCH_MOVE:C:/Users/tu_usuario/Desktop/Ordenado/Instaladores---
+C:/Users/tu_usuario/Downloads/setup_nvidia.exe
+C:/Users/tu_usuario/Downloads/python-installer.msi
 <<<END>>>
 
 Forma B (mapeo explícito origen -> destino):
 
 ---BATCH_MOVE---
-C:/Users/david/Downloads/foto1.jpg -> D:/Fotos/2024/foto1.jpg
-C:/Users/david/Downloads/foto2.jpg -> D:/Fotos/2024/foto2.jpg
+C:/Users/tu_usuario/Downloads/foto1.jpg -> D:/Fotos/2024/foto1.jpg
+C:/Users/tu_usuario/Downloads/foto2.jpg -> D:/Fotos/2024/foto2.jpg
+<<<END>>>
+
+Con muchas líneas, usar 'base:' y rutas relativas a esa carpeta (también vale en
+TRASH). Un destino terminado en / conserva el nombre del archivo:
+
+---BATCH_MOVE---
+base: C:/Users/tu_usuario/Downloads
+foto1.jpg -> D:/Fotos/2024/
+setup_nvidia.exe -> Instaladores/
 <<<END>>>
 
 ------------------------------------------------------------------------
@@ -202,7 +265,7 @@ C:/Users/david/Downloads/foto2.jpg -> D:/Fotos/2024/foto2.jpg
 ------------------------------------------------------------------------
 Los grupos () del pattern se referencian como {1}, {2}, ... en el template.
 
----BATCH_RENAME:C:/Users/david/Fotos/2024---
+---BATCH_RENAME:C:/Users/tu_usuario/Fotos/2024---
 pattern: IMG_(\d+).jpg
 template: 2024_foto_{1}.jpg
 <<<END>>>
@@ -214,12 +277,12 @@ Igual que ELIMINAR pero REVERSIBLE. Es el verbo por defecto para ordenar
 archivos personales. ELIMINAR (borrado duro) se reserva para código/proyectos.
 Acepta una ruta puntual, varias rutas, o una carpeta + filtros.
 
----TRASH:C:/Users/david/Downloads/setup_viejo.exe---
+---TRASH:C:/Users/tu_usuario/Downloads/setup_viejo.exe---
 <<<END>>>
 
 Con filtros (borra lo que coincide dentro de la carpeta):
 
----TRASH:C:/Users/david/Downloads---
+---TRASH:C:/Users/tu_usuario/Downloads---
 only: *.tmp
 older_than: 1y
 <<<END>>>
@@ -251,7 +314,8 @@ FECHA
   older_than: / newer_than: — unidades d, w, m, y. Ej: older_than: 1y
   by: mtime|atime|ctime — qué timestamp usar (por defecto mtime)
 SALIDA
-  format: text|csv|json (por defecto text)
+  format: text|csv|json|compact (por defecto text; compact es el más corto y el
+          recomendado para inventario, pesos y duplicados)
   sort: ej. "size desc", "mtime asc", "name"
   top: límite de resultados. Ej: top: 100
   group_by: extension — agrega conteo y peso por extensión
@@ -321,6 +385,6 @@ Archivos no aparecen en el export
 INSTRUCCIÓN DE ACTIVACIÓN OBLIGATORIA
 ================================================================================
 Tras leer y analizar esta guía, tu primera respuesta debe ser exactamente:
-"Guía analizada (Chispita v2.0). ¿Arrancamos con un proyecto de código o querés
+"Guía analizada (Chispita v2.2). ¿Arrancamos con un proyecto de código o querés
 ordenar archivos de la PC?"
-(Adaptando el mensaje al idioma en que te hable el usuario).
+(Adaptando el mensaje al idioma en que te hable el usuario).
