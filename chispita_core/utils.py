@@ -1,3 +1,20 @@
+import os
+import subprocess
+
+# En Windows, evita que parpadee una consola negra por cada comando de git.
+SIN_VENTANA = {'creationflags': 0x08000000} if os.name == 'nt' else {}
+
+
+def correr(args, **kw):
+    """
+    subprocess.run sin ventana y SIN heredar la entrada estándar: cuando Chispita
+    corre como servidor MCP, esa entrada es el canal de mensajes y un proceso hijo
+    que la herede puede colgarlo.
+    """
+    kw.setdefault('stdin', subprocess.DEVNULL)
+    return subprocess.run(args, **SIN_VENTANA, **kw)
+
+
 def unescape_special_sequences(text):
     """Remueve el escape de secuencias especiales para que sean procesables."""
     if text is None:

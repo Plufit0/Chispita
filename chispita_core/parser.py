@@ -21,8 +21,12 @@ MODIFICADORES_CONOCIDOS = {
     'hash_algo', 'hash_sample',
     # Seguridad
     'dry_run', 'max_affected', 'confirm',
-    # Renombrado
+    # Renombrado y búsqueda
     'pattern', 'template',
+    # Bajo consumo de tokens (v2.2)
+    'base', 'context', 'max_per_file', 'ignore_case',
+    # Bajar repositorios (v2.2)
+    'dest', 'branch', 'method',
 }
 
 # Comandos cuyo cuerpo es CONTENIDO LITERAL de archivo: no se parsean

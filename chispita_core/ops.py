@@ -90,6 +90,28 @@ def human_size(n):
         n /= 1024
 
 
+def corto(n):
+    """Tamaño sin espacio, para salidas compactas: 1536 -> '1.5K'."""
+    n = float(n)
+    for unidad in ['B', 'K', 'M', 'G', 'T']:
+        if n < 1024 or unidad == 'T':
+            return f"{int(n)}B" if unidad == 'B' else f"{n:.1f}".rstrip('0').rstrip('.') + unidad
+        n /= 1024
+
+
+def _relativa(ruta, raiz):
+    """Ruta relativa a 'raiz' con '/', para no repetir la raíz en cada línea."""
+    ruta, raiz = ruta.replace('\\', '/'), raiz.replace('\\', '/').rstrip('/')
+    if ruta == raiz:
+        return './'
+    return ruta[len(raiz) + 1:] if ruta.startswith(raiz + '/') else ruta
+
+
+def _resolver(ruta, base):
+    """Ruta absoluta; si es relativa y hay 'base:', se toma desde esa base."""
+    return os.path.abspath(os.path.join(base, ruta) if base else ruta)
+
+
 def _bool_mod(mods, clave, default=False):
     v = str(mods.get(clave, '')).strip().lower()
     if v in ('true', '1', 'yes', 'si', 'sí'):
@@ -275,7 +297,7 @@ def export_inventory(ruta_base, mods):
         filas = filas[:int(top)]
 
     formato = (mods.get('format') or 'text').strip().lower()
-    contenido = _render_inventory(filas, formato, campo_fecha, con_hash)
+    contenido = _render_inventory(filas, formato, campo_fecha, con_hash, ruta)
     contenido = _quizas_output_to(contenido, mods, ruta, prefijo='inventario')
 
     return {'ok': True, 'contenido': contenido, 'results': filas,
@@ -302,6 +324,8 @@ def _inventory_group_extension(filas, mods):
     elif formato == 'json':
         import json
         contenido = json.dumps(items, ensure_ascii=False, indent=2)
+    elif formato == 'compact':
+        contenido = "\n".join(f"{i['ext']} {i['count']} {corto(i['size'])}" for i in items)
     else:
         abbr = _t('ops_files_abbr')
         lineas = [_t('ops_inv_ext_title')]
@@ -312,7 +336,14 @@ def _inventory_group_extension(filas, mods):
             'affected': len(items), 'blocked': False}
 
 
-def _render_inventory(filas, formato, campo_fecha, con_hash):
+def _render_inventory(filas, formato, campo_fecha, con_hash, raiz):
+    if formato == 'compact':
+        fecha = 'atime' if campo_fecha == 'atime' else 'mtime'
+        lineas = [f"{raiz.replace(chr(92), '/')}  " + _t('ops_inv_compact', n=len(filas))]
+        for f in filas:
+            extra = f" {f['hash']}" if con_hash and f.get('hash') else ""
+            lineas.append(f"{corto(f['size'])} {f[fecha]} {_relativa(f['path'], raiz)}{extra}")
+        return "\n".join(lineas)
     if formato == 'csv':
         return _csv_de(filas)
     if formato == 'json':
@@ -420,6 +451,10 @@ def export_sizes(ruta_base, mods):
     elif formato == 'json':
         import json
         contenido = json.dumps(items, ensure_ascii=False, indent=2)
+    elif formato == 'compact':
+        contenido = "\n".join(
+            [f"{ruta.replace(chr(92), '/')}  " + _t('ops_sizes_compact')]
+            + [f"{corto(i['bytes'])} {i['files']} {_relativa(i['folder'], ruta)}" for i in items])
     else:
         abbr = _t('ops_files_abbr')
         lineas = [_t('ops_sizes_title', d=depth)]
@@ -497,6 +532,12 @@ def export_duplicates(ruta_base, mods):
                 filas.append({'group': r['key'], 'copies': r['copies'],
                               'bytes': r['size'], 'file': a})
         contenido = _csv_de(filas) if filas else _t('ops_dups_none2')
+    elif formato == 'compact':
+        lin = [f"{ruta.replace(chr(92), '/')}  " + (_t('ops_dups_compact', g=len(results),
+               s=corto(total_recuperable)) if results else _t('ops_dups_none2'))]
+        for r in results:
+            lin.append(f"{corto(r['size'])}: " + ' = '.join(_relativa(a, ruta) for a in r['files']))
+        contenido = "\n".join(lin)
     else:
         contenido = "\n".join(lineas)
     contenido = _quizas_output_to(contenido, mods, ruta, prefijo='duplicados')
@@ -531,19 +572,27 @@ def batch_move(ruta_destino, lineas, mods, config):
     Dos formas:
       A) ruta_destino = carpeta; 'lineas' = rutas origen (se mueven ahí dentro).
       B) ruta_destino = None; 'lineas' = 'origen -> destino'.
+         Si el destino termina en '/', es una carpeta y se conserva el nombre.
+    Con 'base: C:/Users/x/Downloads' las rutas pueden escribirse relativas a
+    esa carpeta: con muchas líneas ahorra casi la mitad de los tokens.
     """
+    base = mods.get('base')
     pares = []  # (origen, destino)
     if ruta_destino:
-        destino_dir = os.path.abspath(ruta_destino)
+        destino_dir = _resolver(ruta_destino, base)
         for origen in lineas:
-            o = os.path.abspath(origen)
+            o = _resolver(origen, base)
             pares.append((o, os.path.join(destino_dir, os.path.basename(o))))
     else:
         for l in lineas:
             if '->' not in l:
                 continue
             o, d = l.split('->', 1)
-            pares.append((os.path.abspath(o.strip()), os.path.abspath(d.strip())))
+            o, d = _resolver(o.strip(), base), d.strip()
+            # Destino terminado en '/': es una carpeta, se conserva el nombre.
+            es_carpeta = d.endswith(('/', '\\'))
+            d = _resolver(d, base)
+            pares.append((o, os.path.join(d, os.path.basename(o)) if es_carpeta else d))
 
     permitido, msg = _chequear_tope(len(pares), mods, config)
     if not permitido:
@@ -648,7 +697,7 @@ def trash(ruta, lineas, mods, config):
     Formas admitidas:
       - ruta = archivo/carpeta puntual.
       - ruta = carpeta + filtros (only/older_than/etc.) -> borra lo que coincide.
-      - 'lineas' = varias rutas puntuales.
+      - 'lineas' = varias rutas puntuales (relativas a 'base:' si se indica).
     """
     objetivos = []
     tiene_filtros = any(k in mods for k in ('only', 'exclude', 'min_size', 'max_size',
@@ -659,7 +708,7 @@ def trash(ruta, lineas, mods, config):
             objetivos = [a for a, _ in iter_files(ruta_abs, mods)]
         else:
             objetivos = [ruta_abs]
-    objetivos += [os.path.abspath(l) for l in lineas]
+    objetivos += [_resolver(l, mods.get('base')) for l in lineas]
 
     permitido, msg = _chequear_tope(len(objetivos), mods, config)
     if not permitido:
