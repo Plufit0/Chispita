@@ -50,11 +50,11 @@ jobs:
           python chis.py bajar "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/con espacios/por_git" --metodo git
           python chis.py bajar "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/con espacios/por_zip" --metodo zip
           test -f "$RUNNER_TEMP/con espacios/por_git/gui.py" -a -f "$RUNNER_TEMP/con espacios/por_zip/gui.py"
+      - run: python -m pip install -q "mcp>=2"
       - name: Servidor para Claude, con el cliente oficial
         shell: python
         run: |
-          import asyncio, os, subprocess, sys
-          subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'mcp>=2'], check=True)
+          import asyncio, os, sys
           from mcp import ClientSession, StdioServerParameters
           from mcp.client.stdio import stdio_client
 
@@ -97,10 +97,6 @@ jobs:
       - name: Capturas
         if: always()
         run: python tools/capturas.py capturas
-      - name: Mostrar capturas (temporal)
-        if: always()
-        run: |
-          python tools/ver.py capturas
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -192,6 +192,27 @@ def test_la_ventana_abre_entera_sin_quedar_bajo_la_barra_de_tareas(abrir):     #
     assert x0 - borde <= r.left and y0 <= r.top and r.right <= x1 + borde and r.bottom <= y1 + borde
 
 
+def test_carpeta_abierta_y_cerrada_se_dibujan_distinto(abrir):     # noqa: F811
+    from tkinter import ttk
+
+    from PIL import ImageGrab
+    raiz = abrir().root
+    arbol = ttk.Treeview(raiz, show='tree', style='Carpetas.Treeview')
+    arbol.place(x=0, y=0, width=300, height=300)
+    arbol.tkraise()
+    filas = [arbol.insert('', 'end', open=n != 1) for n in range(3)]      # abierta, cerrada, abierta
+    for fila in filas:
+        arbol.insert(fila, 'end')
+    quieto(raiz)
+
+    def punta(fila):
+        x, y, _, alto = arbol.bbox(fila)
+        x, y = arbol.winfo_rootx() + x, arbol.winfo_rooty() + y
+        return ImageGrab.grab((x, y, x + alto, y + alto)).tobytes()
+    abierta, cerrada, otra = map(punta, filas)
+    assert abierta == otra != cerrada
+
+
 def test_menu_abre_rapido(app):
     tiempos = []
     for _ in range(5):
