@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog
 import json
 import os
 import re
@@ -93,7 +93,7 @@ def instalar_paquetes(paquetes):
 class ChispitaGUI:
     def __init__(self, root):
         self.root = root
-        self.tema = ident.Tema(root, ident.ACENTOS["chispita"])
+        self.tema = ident.Tema(root, "chispita")
         self.translator = translator
         self.language = 'es' # Idioma por defecto
 
@@ -111,6 +111,9 @@ class ChispitaGUI:
         base_temp = os.path.join(tempfile.gettempdir(), f"chispita_{os.getpid()}_{id(self):x}")
         self.temp_comandos, self.temp_exports = base_temp + ".txt", base_temp + ".json"
         self.textos = []        # (control, clave): lo que cambia al cambiar de idioma
+        self._hubo_problema = self._hay_resultado = False
+        # Antes que nada: la ventana de idioma es la primera que se ve y ya tiene que llevar la marca
+        root.iconphoto(True, *(self.tema.marca('chispita', lado) for lado in (64, 48, 32, 24, 16)))
 
         self.load_config()
         # Primer arranque (sin idioma guardado): elegir idioma ANTES de todo,
@@ -138,86 +141,49 @@ class ChispitaGUI:
         return texto.format(**kw) if kw else texto
 
     # ----------------------------------------------------------------
-    #  Diálogos con el mismo aspecto que la ventana
+    #  Diálogos (la ventana, el pie y los avisos son de identidad.py)
     # ----------------------------------------------------------------
-    def _nuevo_dialogo(self, titulo, ancho, alto=None):
-        """Ventana hija oscura. Devuelve (ventana, marco con margen)."""
-        px = self.tema.px
-        dlg = tk.Toplevel(self.root, background=ident.FONDO)
-        dlg.withdraw()
-        dlg.title(titulo)
-        dlg.minsize(px(ancho), px(alto or 1))
-        if self.root.winfo_viewable():
-            dlg.transient(self.root)
-        dlg.bind("<Escape>", lambda e: dlg.destroy())
-        marco = ttk.Frame(dlg, padding=px(16))
-        marco.pack(fill=tk.BOTH, expand=True)
-        return dlg, marco
+    def _avisar(self, clave, cual='aviso', titulo='alert_notice_title', padre=None):
+        self.tema.avisar(cual, self.t(titulo), self.t(clave), self.t('btn_accept'), padre)
 
-    def _abrir_dialogo(self, dlg, foco=None):
-        """Lo centra sobre la ventana (o la pantalla), lo muestra y espera a que cierre."""
-        dlg.update_idletasks()
-        w, h = max(dlg.winfo_reqwidth(), dlg.minsize()[0]), max(dlg.winfo_reqheight(), dlg.minsize()[1])
-        if self.root.winfo_viewable():
-            x = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
-            y = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 3
-        else:
-            x, y = (dlg.winfo_screenwidth() - w) // 2, (dlg.winfo_screenheight() - h) // 2
-        dlg.geometry(f"+{max(0, x)}+{max(0, y)}")   # sin tamaño fijo: crece si aparece un mensaje largo
-        dlg.deiconify()
-        dlg.wait_visibility()
-        dlg.grab_set()
-        (foco or dlg).focus_set()
-        self.root.wait_window(dlg)
-
-    def _pie(self, marco, texto_ok, accion, cancelar):
-        """Botones de abajo: el principal a la derecha y Cancelar al lado."""
-        pie = ttk.Frame(marco)
-        pie.pack(side=tk.BOTTOM, fill=tk.X, pady=(self.tema.px(16), 0))
-        ok = ttk.Button(pie, text=texto_ok, style="Principal.TButton", command=accion)
-        ok.pack(side=tk.RIGHT)
-        no = ttk.Button(pie, text=self.t('btn_cancel'), command=cancelar)
-        no.pack(side=tk.RIGHT, padx=self.tema.px(8))
-        return ok, no
-
-    def _pedir_texto(self, titulo, mensaje):
+    def _pedir_texto(self, titulo, mensaje, padre=None):
         """Pide una línea de texto. Devuelve None si se cancela o queda vacía."""
-        dlg, marco = self._nuevo_dialogo(titulo, 420)
+        d = self.tema.dialogo(titulo, 440, padre)
         valor, resultado = tk.StringVar(), {'v': None}
 
-        def aceptar(_=None):
+        def aceptar():
             resultado['v'] = valor.get().strip() or None
-            dlg.destroy()
+            d.cerrar()
 
-        ttk.Label(marco, text=mensaje, wraplength=self.tema.px(390)).pack(anchor=tk.W)
-        campo = ttk.Entry(marco, textvariable=valor)
-        campo.pack(fill=tk.X, pady=(self.tema.px(8), 0))
-        campo.bind("<Return>", aceptar)
-        self._pie(marco, self.t('btn_accept'), aceptar, dlg.destroy)
-        self._abrir_dialogo(dlg, campo)
+        campo, _ = self.tema.campo(d.cuerpo, mensaje, valor)
+        d.boton(self.t('btn_accept'), aceptar, principal=True)
+        d.boton(self.t('btn_cancel'), d.cerrar)
+        d.abrir(campo)
         return resultado['v']
 
     def _elegir_idioma_inicial(self):
         """Cartel de primer arranque: solo elegir idioma (English / Español)."""
         self.root.withdraw()
         px = self.tema.px
-        dlg, marco = self._nuevo_dialogo(self.t('lang_chooser_title'), 380)
-        dlg.resizable(False, False)
+        d = self.tema.dialogo(self.t('lang_chooser_title'), 400)
         resultado = {'lang': 'es'}
 
-        ttk.Label(marco, image=self.tema.marca('consola', 56)).pack(pady=(px(8), px(10)))
-        ttk.Label(marco, text="Chispita", font=(self.tema.fuente, 18, "bold")).pack()
-        ttk.Label(marco, text=self.t('lang_chooser_title'), foreground=ident.TEXTO_2).pack(pady=(px(4), px(18)))
-        fila = ttk.Frame(marco)
-        fila.pack(pady=(0, px(8)))
+        ttk.Label(d.cuerpo, image=self.tema.marca('chispita', 64), style="EnTarjeta.TLabel").pack(pady=(px(12), px(12)))
+        ttk.Label(d.cuerpo, text="Chispita", style="Titular.EnTarjeta.TLabel").pack()
+        ttk.Label(d.cuerpo, text=self.t('lang_chooser_title'), style="Campo.EnTarjeta.TLabel").pack(pady=(px(6), px(22)))
+        fila = tk.Frame(d.cuerpo, background=ident.SUPERFICIE)
+        fila.pack(fill=tk.X, pady=(0, px(4)))
 
         def elegir(idioma):
             resultado['lang'] = idioma
-            dlg.destroy()
+            d.cerrar()
 
-        for nombre, idioma in (("English", 'en'), ("Español", 'es')):
-            ttk.Button(fila, text=nombre, width=12, command=lambda i=idioma: elegir(i)).pack(side=tk.LEFT, padx=px(6))
-        self._abrir_dialogo(dlg)
+        # Iguales: ninguno de los dos es el recomendado
+        for columna, (nombre, idioma) in enumerate((("English", 'en'), ("Español", 'es'))):
+            fila.columnconfigure(columna, weight=1, uniform="idiomas")
+            ttk.Button(fila, text=nombre, style="EnTarjeta.TButton", command=lambda i=idioma: elegir(i)).grid(
+                row=0, column=columna, sticky="ew", padx=(0, px(5)) if columna == 0 else (px(5), 0))
+        d.abrir()
         self.root.deiconify()
         return resultado['lang']
 
@@ -231,16 +197,19 @@ class ChispitaGUI:
 
     def _dialogo_requerimientos(self, faltantes):
         """Ventana con los requerimientos faltantes + botones Instalar / Ignorar."""
-        px = self.tema.px
-        dlg, marco = self._nuevo_dialogo(self.t('req_dialog_title'), 440)
-        ttk.Label(marco, text=self.t('req_missing_header'), wraplength=px(400),
-                  font=(self.tema.fuente, 10, "bold")).pack(anchor=tk.W)
-        lista = self.tema.tarjeta(marco)
-        lista.pack(fill=tk.X, pady=px(10))
-        for r in faltantes:
-            ttk.Label(lista, text=r, background=ident.PANEL).pack(anchor=tk.W, pady=1)
-        estado = ttk.Label(marco, text="", style="Estado.TLabel", wraplength=px(400), justify=tk.LEFT)
-        estado.pack(anchor=tk.W)
+        tema, px = self.tema, self.tema.px
+        d = tema.dialogo(self.t('req_dialog_title'), 460)
+        d.cuerpo.columnconfigure(1, weight=1)
+        dibujo = ttk.Label(d.cuerpo, style="EnTarjeta.TLabel")
+        dibujo.grid(row=0, column=0, rowspan=3, sticky="n", padx=(0, px(16)))
+        paso = ident.Giro(tema, dibujo, lambda imagen: dibujo.configure(image=imagen))
+        paso.mostrar('aviso')
+        ttk.Label(d.cuerpo, text=self.t('req_missing_header'), style="EnTarjeta.TLabel", wraplength=px(350),
+                  justify=tk.LEFT).grid(row=0, column=1, sticky="w", pady=(px(12), px(8)))
+        lista = ident.Hilo(tema, d.cuerpo, faltantes, 'espera')
+        lista.marco.grid(row=1, column=1, sticky="w")
+        estado = ttk.Label(d.cuerpo, text=" ", style="EnTarjeta.TLabel", wraplength=px(350), justify=tk.LEFT)
+        estado.grid(row=2, column=1, sticky="w", pady=(px(14), 0))
         estado_pip = {}
 
         def worker():
@@ -251,18 +220,22 @@ class ChispitaGUI:
             estado_pip['done'] = True
 
         def poll():
-            if not dlg.winfo_exists():
+            if not d.ventana.winfo_exists():
                 return
             if not estado_pip.get('done'):
-                dlg.after(300, poll)
+                d.ventana.after(300, poll)
                 return
             importlib.invalidate_caches()
             aun_faltan = detectar_faltantes(BASE)
+            for i, paquete in enumerate(faltantes):
+                lista.mostrar('problema' if paquete in aun_faltan else 'bien', i)
             if not aun_faltan:
-                estado.config(text=self.t('req_install_ok'), foreground=ident.BIEN)
+                paso.mostrar('bien')
+                estado.config(text=re.sub(r'^\[\w+\]\s*', '', self.t('req_install_ok')), foreground=ident.BIEN)
                 self.log_output(self.t('req_install_ok'))
-                dlg.after(1400, dlg.destroy)
+                d.ventana.after(1400, d.cerrar)
             else:
+                paso.mostrar('problema')
                 texto = f"{self.t('req_install_partial')} {', '.join(aun_faltan)}"
                 estado.config(text=texto, foreground=ident.PROBLEMA)
                 self.log_output(f"[ERROR] {texto}")
@@ -272,14 +245,17 @@ class ChispitaGUI:
         def instalar():
             btn_instalar.state(["disabled"])
             btn_ignorar.state(["disabled"])
+            paso.mostrar('marcha')
+            lista.mostrar('espera')
             estado.config(text=self.t('req_installing'), foreground=ident.TEXTO_2)
             self.log_output(self.t('req_log_installing'))
+            estado_pip.clear()
             threading.Thread(target=worker, daemon=True).start()
-            dlg.after(300, poll)
+            d.ventana.after(300, poll)
 
-        btn_instalar, btn_ignorar = self._pie(marco, self.t('req_install'), instalar, dlg.destroy)
-        btn_ignorar.config(text=self.t('req_ignore'))
-        self._abrir_dialogo(dlg)
+        btn_instalar = d.boton(self.t('req_install'), instalar, principal=True)
+        btn_ignorar = d.boton(self.t('req_ignore'), d.cerrar)
+        d.abrir()
 
     def load_history(self):
         if os.path.exists(self.history_file):
@@ -306,7 +282,6 @@ class ChispitaGUI:
         alto = min(px(780), self.root.winfo_screenheight() - 90)
         self.root.geometry(f"{ancho}x{alto}")
         self.root.minsize(min(px(820), ancho), min(px(600), alto))
-        self.root.iconphoto(True, self.tema.marca('consola', 64), self.tema.marca('consola', 32))
     
     def load_config(self):
         if os.path.exists(self.config_file):
@@ -358,8 +333,10 @@ class ChispitaGUI:
     def _boton(self, padre, clave, comando, icono=None, estilo="TButton"):
         b = ttk.Button(padre, command=comando, style=estilo)
         if icono:
-            color = ident.FONDO if estilo.startswith("Principal") else ident.TEXTO
-            b.config(image=self.tema.icono(icono, color), compound=tk.LEFT)
+            color = self.tema.ac.sobre if estilo.startswith("Principal") else ident.TEXTO
+            # Con su propio dibujo apagado: si no, tkinter lo muestra punteado.
+            b.config(image=(self.tema.icono(icono, color), "disabled", self.tema.icono(icono, ident.TEXTO_APAGADO)),
+                     compound=tk.LEFT)
             self._con_texto(b, clave).config(text=" " + self.t(clave))
         else:
             self._con_texto(b, clave)
@@ -367,96 +344,121 @@ class ChispitaGUI:
 
     def _boton_icono(self, padre, icono, clave_pista, comando):
         """Botón de un ícono solo: siempre lleva una aclaración al pasar el mouse."""
-        b = ttk.Button(padre, image=self.tema.icono(icono), style="Icono.EnTarjeta.TButton", command=comando)
+        b = ttk.Button(padre, image=self.tema.icono(icono, ident.TEXTO_2, 20), style="Icono.Suelto.TButton", command=comando)
         self.tema.pista(b, lambda: self.t(clave_pista))
         return b
 
-    def _cuadro(self, padre, alto, **kw):
-        """Cuadro de texto largo con su barra de desplazamiento."""
-        marco = ttk.Frame(padre, style="EnTarjeta.TFrame")
-        cuadro = tk.Text(marco, height=alto, wrap=tk.WORD, undo=True, **kw)
-        self.tema.vestir_texto(cuadro)
-        barra = ttk.Scrollbar(marco, orient=tk.VERTICAL, command=cuadro.yview)
-        cuadro.configure(yscrollcommand=barra.set)
-        barra.pack(side=tk.RIGHT, fill=tk.Y, padx=(self.tema.px(8), 0))
-        cuadro.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        marco.pack(fill=tk.BOTH, expand=True, pady=(self.tema.px(8), 0))
-        return cuadro
+    @staticmethod
+    def _ordenes(texto):
+        """En qué renglones empieza cada orden del supertexto, con el mismo criterio que el parser: lo que está adentro
+        de una orden (hasta su cierre) no cuenta."""
+        renglones, adentro = [], False
+        for n, renglon in enumerate(texto.split("\n"), 1):
+            if adentro:
+                adentro = not renglon.startswith(FIN)
+            elif re.match(r'^---\w+(:.+?)?---\s*$', renglon):
+                renglones.append(n)
+                adentro = True
+        return renglones
+
+    def _vacio(self, _=None):
+        """La ayuda del cuadro de comandos se ve solo mientras no hay nada escrito."""
+        if self.commands_text.get("1.0", "2.0").strip() or self.commands_text.index("end-1c") != "1.0":
+            self.lbl_vacio.place_forget()
+        else:
+            self.lbl_vacio.place(relx=0.5, rely=0.5, anchor=tk.CENTER)
 
     def create_widgets(self):
         tema, px = self.tema, self.tema.px
 
         # Cabecera
-        derecha = tema.cabecera('consola', "Chispita", "")
-        self.lbl_bajada = [w for w in derecha.master.winfo_children()[1].winfo_children()][1]
-        self._con_texto(self.lbl_bajada, 'app_tagline')
+        derecha = tema.cabecera('chispita', "Chispita", self.t('app_tagline'))
+        self.lbl_bajada = self._con_texto(tema.bajada, 'app_tagline')
         self.btn_help = self._boton_icono(derecha, 'ayuda', 'help_button', self.show_help)
         self.btn_help.pack(side=tk.RIGHT)
-        self.btn_lang = ttk.Button(derecha, style="EnTarjeta.TButton", command=self.toggle_language)
+        self.btn_lang = ttk.Button(derecha, style="Suelto.TButton", command=self.toggle_language)
         self._con_texto(self.btn_lang, 'lang_switch')
-        self.btn_lang.pack(side=tk.RIGHT, padx=px(8))
+        self.btn_lang.pack(side=tk.RIGHT, padx=px(4))
 
-        # Barra de estado (se empaqueta antes que el cuerpo para que nunca la tape)
-        barra = ttk.Frame(self.root, padding=(px(16), 0, px(16), px(10)))
-        barra.pack(side=tk.BOTTOM, fill=tk.X)
-        self.lbl_status = ttk.Label(barra, style="Estado.TLabel", compound=tk.LEFT)
-        self.lbl_status.pack(side=tk.LEFT)
-        self._estado('status_ready')
-
-        cuerpo = ttk.Frame(self.root, padding=(px(16), px(16), px(16), px(8)))
+        cuerpo = ttk.Frame(self.root, padding=(px(18), 0, px(18), px(16)))
         cuerpo.pack(fill=tk.BOTH, expand=True)
+        cuerpo.columnconfigure(0, weight=1)
+        cuerpo.rowconfigure(0, weight=11, uniform="cuadros")
+        cuerpo.rowconfigure(2, weight=10, uniform="cuadros")
 
-        # Proyecto
-        tarjeta = tema.tarjeta(cuerpo)
-        tarjeta.pack(fill=tk.X)
-        self.lbl_project = self._con_texto(ttk.Label(tarjeta, style="Seccion.TLabel"), 'project_label')
-        self.lbl_project.pack(side=tk.LEFT, padx=(0, px(12)))
-        self.btn_repo = self._boton(tarjeta, 'repo_button', self.download_repo_ui, 'bajar', "EnTarjeta.TButton")
-        self.btn_repo.pack(side=tk.RIGHT)
-        self.btn_open_folder = self._boton_icono(tarjeta, 'abrir_afuera', 'open_folder_button', self.open_project_folder)
-        self.btn_open_folder.pack(side=tk.RIGHT, padx=px(8))
-        self.btn_browse = self._boton_icono(tarjeta, 'carpeta', 'browse_button', self.browse_folder)
-        self.btn_browse.pack(side=tk.RIGHT)
-        self.combo_project = ttk.Combobox(tarjeta, textvariable=self.project_path, values=self.recent_projects)
-        self.combo_project.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, px(8)))
+        # De la IA a tu proyecto
+        self.traslado = tema.traslado(cuerpo, ("", ""), ("", ""), reparto=(3, 2))
+        self.traslado.marco.grid(row=0, column=0, sticky="nsew")
+        for lado, claves in zip(self.traslado.titulares, (('from_word', 'from_ai'), ('to_word', 'to_project'))):
+            for etiqueta, clave in zip(lado, claves):
+                self._con_texto(etiqueta, clave)
+        de, para = self.traslado.de, self.traslado.para
+
+        self.lbl_commands = self._con_texto(ttk.Label(de, style="Campo.EnTarjeta.TLabel"), 'commands_label')
+        self.lbl_commands.pack(anchor=tk.W, pady=(0, px(6)))
+        caja = tema.hundido(de)
+        caja.configure(padding=(px(4), px(8), px(4), px(8)))
+        caja.pack(fill=tk.BOTH, expand=True)
+        self.pl_comandos = tema.planilla(caja, alto=5, hundido=True, numerar=self._ordenes)
+        self.pl_comandos.marco.pack(fill=tk.BOTH, expand=True)
+        self.commands_text = self.pl_comandos.texto
+        self.commands_text.configure(undo=True)
+        self.lbl_vacio = self._con_texto(ttk.Label(caja, style="Chica.EnHundido.TLabel", justify=tk.CENTER,
+                                                   wraplength=px(240)), 'commands_empty')
+        self.lbl_vacio.bind("<Button-1>", lambda e: self.commands_text.focus_set())
+        self.commands_text.bind("<<Modified>>", self._vacio, add="+")
+        self._vacio()
+
+        self.lbl_project = self._con_texto(ttk.Label(para, style="Campo.EnTarjeta.TLabel"), 'project_label')
+        self.lbl_project.pack(anchor=tk.W, pady=(0, px(6)))
+        self.combo_project = ttk.Combobox(para, textvariable=self.project_path, values=self.recent_projects, width=10)
+        self.combo_project.pack(fill=tk.X)
         self.combo_project.bind("<Return>", lambda e: self.save_config())
         self.combo_project.bind("<<ComboboxSelected>>", lambda e: self.save_config())
+        self.combo_project.bind("<Button-1>", self._recientes)
+        self.combo_project.bind("<Down>", self._recientes)
+        self.btn_browse = self._boton(para, 'browse_button', self.browse_folder, 'carpeta', "Renglon.TButton")
+        self.btn_browse.pack(fill=tk.X, pady=(px(12), 0))
+        self.btn_open_folder = self._boton(para, 'open_folder_button', self.open_project_folder, 'abrir_afuera', "Renglon.TButton")
+        self.btn_open_folder.pack(fill=tk.X)
+        self.btn_repo = self._boton(para, 'repo_button', self.download_repo_ui, 'bajar', "Renglon.TButton")
+        self.btn_repo.pack(fill=tk.X)
+        # Con la ventana en su mínimo se achican los cuadros de texto, nunca estos botones
+        para.update_idletasks()
+        cuerpo.rowconfigure(0, minsize=self.traslado.marco.winfo_reqheight())
 
-        # Salida y botones van anclados abajo: si la ventana se achica, ceden los cuadros de texto
-        salida = tema.tarjeta(cuerpo)
-        salida.pack(side=tk.BOTTOM, fill=tk.BOTH, expand=True)
-        self.lbl_console = self._con_texto(ttk.Label(salida, style="Seccion.TLabel"), 'console_label')
-        self.lbl_console.pack(anchor=tk.W)
-        self.output_text = self._cuadro(salida, 8)
-        self.output_text.configure(state=tk.DISABLED)
-        self.output_text.tag_configure('hora', foreground=ident.TEXTO_2)
-        self.output_text.tag_configure('bien', foreground=ident.BIEN)
-        self.output_text.tag_configure('problema', foreground=ident.PROBLEMA)
-
-        self.btns_frame = ttk.Frame(cuerpo)
-        self.btns_frame.pack(side=tk.BOTTOM, fill=tk.X, pady=px(12))
+        # Botones, en el lugar de siempre: entre los comandos y la salida
+        self.btns_frame = ttk.Frame(cuerpo, padding=(px(6), px(8)))
+        self.btns_frame.grid(row=1, column=0, sticky="ew")
         self.btn_run = self._boton(self.btns_frame, 'run_button', self.paste_and_execute, 'ejecutar', "Principal.TButton")
         self.btn_run.pack(side=tk.LEFT)
+        # Copiar tiene tres aspectos y un solo tamaño: apagado (no hay nada), destacado (hay algo nuevo), normal (ya copiado)
         self.btn_copy = self._boton(self.btns_frame, 'copy_button', self.copy_result, 'copiar')
-        self.btn_copy.pack(side=tk.LEFT, padx=px(8))
+        self.btn_copy.state(["disabled"])
+        self.btn_copy.pack(side=tk.LEFT, padx=px(10), fill=tk.Y)
         self.btn_save_export = self._boton(self.btns_frame, 'save_button', self.save_exports, 'guardar')
         self.btn_save_export.state(["disabled"])
-        self.btn_save_export.pack(side=tk.LEFT)
+        self.btn_save_export.pack(side=tk.LEFT, fill=tk.Y)
         self.btn_menu = self._boton(self.btns_frame, 'menu_button', self.show_menu, 'menu')
-        self.btn_menu.pack(side=tk.RIGHT)
+        self.btn_menu.pack(side=tk.RIGHT, fill=tk.Y)
 
-        # Comandos
-        comandos = tema.tarjeta(cuerpo)
-        comandos.pack(fill=tk.BOTH, expand=True, pady=(px(12), 0))
-        self.lbl_commands = self._con_texto(ttk.Label(comandos, style="Seccion.TLabel"), 'commands_label')
-        self.lbl_commands.pack(anchor=tk.W)
-        self.commands_text = self._cuadro(comandos, 10)
+        # Salida, con el estado en su título
+        self.resultado = tema.resultado(cuerpo, "", alto=5)
+        self.resultado.marco.grid(row=2, column=0, sticky="nsew")
+        self.lbl_console = self._con_texto(self.resultado.titulo, 'console_label')
+        self.lbl_status = self.resultado.estado
+        self.output_text = self.resultado.planilla.texto
+        self.output_text.configure(state=tk.DISABLED)
+        self._estado('status_ready')
 
     def _estado(self, clave, icono=None, color=ident.TEXTO_2):
-        """Barra de abajo: un ícono de color y una frase."""
+        """En qué anda: escrito en el título de la salida y dibujado en el paso, entre la IA y el proyecto."""
         self._estado_actual = (clave, icono, color)
-        self.lbl_status.config(text=("  " if icono else "") + self.t(clave),
-                               image=self.tema.icono(icono, color, 16) if icono else '')
+        cual = {'reloj': 'marcha', 'tilde': 'bien', 'alerta': 'problema'}.get(icono, 'listo')
+        # "Listo" y "Terminó bien" a secas ya los dice el dibujo: se escribe solo lo que agrega algo
+        self.resultado.mostrar(cual, "" if clave in ('status_ready', 'status_done') else self.t(clave))
+        # Un resultado que espera va de vuelta a la IA: el paso se da vuelta y se enciende igual que "Copiar resultado"
+        self.traslado.mostrar('vuelta' if clave == 'status_export' else 'ida' if cual == 'listo' else cual)
 
     def toggle_language(self):
         new_lang = 'en' if self.translator.language == 'es' else 'es'
@@ -472,6 +474,27 @@ class ChispitaGUI:
             control.config(text=(" " if con_icono else "") + self.t(clave))
         self._estado(*self._estado_actual)
 
+    def _recientes(self, evento):
+        """La lista de proyectos recientes: el nombre de cada carpeta y abajo su ruta."""
+        combo = self.combo_project
+        clic = evento.type == tk.EventType.ButtonPress
+        if clic and combo.identify(evento.x, evento.y).endswith('textarea'):
+            return None                 # un clic en el texto es para escribir
+        combo.focus_set()
+
+        def elegir(ruta):
+            self.project_path.set(ruta)
+            combo.icursor(tk.END)
+            combo.event_generate("<<ComboboxSelected>>")
+
+        rutas = list(self.recent_projects)
+        opciones = [ident.Opcion(re.split(r'[\\/]', r.rstrip('\\/'))[-1] or r, lambda r=r: elegir(r), detalle=r) for r in rutas]
+        if opciones:
+            actual = self.project_path.get().strip()
+            self.lista_abierta = self.tema.menu(combo, [opciones], ancho=combo.winfo_width() - 2, arriba=False,
+                                                derecha=False, elegida=rutas.index(actual) if actual in rutas else None)
+        return "break"
+
     def browse_folder(self):
         folder = filedialog.askdirectory()
         if folder:
@@ -482,10 +505,7 @@ class ChispitaGUI:
     def open_project_folder(self):
         folder = self.project_path.get().strip()
         if not folder or not os.path.exists(folder):
-            messagebox.showwarning(
-                self.translator.get('alert_notice_title'), 
-                self.translator.get('alert_path_empty')
-            )
+            self._avisar('alert_path_empty')
             return
             
         try:
@@ -521,17 +541,11 @@ class ChispitaGUI:
     def start_execution_thread(self):
         project = self.project_path.get()
         if not project: 
-            return messagebox.showerror(
-                self.translator.get('alert_error_title'), 
-                self.translator.get('alert_no_project')
-            )
+            return self._avisar('alert_no_project', 'problema', 'alert_error_title')
         
         commands = self.commands_text.get("1.0", tk.END).strip()
         if not commands: 
-            return messagebox.showerror(
-                self.translator.get('alert_error_title'), 
-                self.translator.get('alert_no_commands')
-            )
+            return self._avisar('alert_no_commands', 'problema', 'alert_error_title')
         
         if "---" not in commands or "<<<END>>>" not in commands:
             self.log_output(self.translator.get('log_invalid_supertext'))
@@ -545,10 +559,8 @@ class ChispitaGUI:
             self.history_data[proj_key] = []
             
         if cmd_hash in self.history_data[proj_key]:
-            respuesta = messagebox.askyesno(
-                self.translator.get('alert_dejavu_title'), 
-                self.translator.get('alert_dejavu_msg')
-            )
+            respuesta = self.tema.preguntar('repetir', self.t('alert_dejavu_title'), self.t('alert_dejavu_msg'),
+                                            self.t('btn_yes'), self.t('btn_no'))
             if not respuesta:
                 self.log_output(self.translator.get('log_dejavu_cancel'))
                 return
@@ -639,7 +651,8 @@ class ChispitaGUI:
                     self._hay_resultado = True
                     self.log_output(self.translator.get('log_export_ready'))
                     self.btn_save_export.state(["!disabled"])
-                    # Contorno de acento, quieto: marca dónde está lo que se esperaba.
+                    # Contorno de acento, quieto: marca dónde está lo que se esperaba. No cambia de texto ni de tamaño.
+                    self.btn_copy.state(["!disabled"])
                     self.btn_copy.config(style="Destacado.TButton")
             except Exception as e:
                 self.log_output(f"{self.translator.get('log_export_read_temp_error')} {e}")
@@ -651,6 +664,8 @@ class ChispitaGUI:
             self.root.clipboard_clear()
             self.root.clipboard_append(combined_text)
             self.log_output(self.translator.get('log_mass_copy'))
+            if not self.is_running:
+                self._estado('status_copied', 'tilde', ident.BIEN)
         elif self.last_export:
             self.root.clipboard_clear()
             self.root.clipboard_append(self.last_export)
@@ -691,41 +706,26 @@ class ChispitaGUI:
         self.btn_save_export.state(["disabled"])
 
     def show_menu(self):
-        menu = self.tema.vestir_menu(tk.Menu(self.root, tearoff=0))
-        grupos = [
-            [('menu_copy_guide_short', lambda: self.copy_guide('guia_corta.txt')),
-             ('menu_copy_guide', self.copy_guide),
-             ('menu_connect_claude', self.copy_claude_command)],
-            [('menu_overview', lambda: self._mandar("EXPORT_OVERVIEW")),
-             ('menu_map', lambda: self._mandar("EXPORT_MAP")),
-             ('menu_search', self.search_ui),
-             ('menu_tree_full', self.export_tree),
-             ('menu_export_folder', self.export_folder_ui),
-             ('menu_export_all', self.export_all)],
-            [('menu_ordenar_titulo', None),
-             ('menu_sizes', self.export_sizes_ui),
-             ('menu_inventory', self.export_inventory_ui),
-             ('menu_duplicates', self.export_duplicates_ui)],
-            [('menu_git_commit', self.git_commit_ui),
-             ('menu_git_history', self.git_history_ui),
-             ('menu_git_main', self.return_to_main_branch_ui)],
-        ]
-        for i, grupo in enumerate(grupos):
-            if i:
-                menu.add_separator()
-            for clave, accion in grupo:
-                menu.add_command(label=self.t(clave), command=accion or (lambda: None),
-                                 state=tk.NORMAL if accion else tk.DISABLED)
+        op = lambda clave, icono, accion: ident.Opcion(self.t(clave), accion, icono)
         # Pegado al botón y hacia arriba, para que no se salga de la ventana.
-        menu.update_idletasks()
-        x = self.btn_menu.winfo_rootx() + self.btn_menu.winfo_width() - menu.winfo_reqwidth()
-        y = self.btn_menu.winfo_rooty() - menu.winfo_reqheight() - self.tema.px(4)
-        if y < 0:
-            y = self.btn_menu.winfo_rooty() + self.btn_menu.winfo_height() + self.tema.px(4)
-        try:
-            menu.tk_popup(max(0, x), y)
-        finally:
-            menu.grab_release()
+        self.menu_abierto = self.tema.menu(self.btn_menu, [
+            [op('menu_copy_guide_short', 'guia_corta', lambda: self.copy_guide('guia_corta.txt')),
+             op('menu_copy_guide', 'guia', self.copy_guide),
+             op('menu_connect_claude', 'conectar', self.copy_claude_command)],
+            [op('menu_overview', 'vistazo', lambda: self._mandar("EXPORT_OVERVIEW")),
+             op('menu_map', 'mapa', lambda: self._mandar("EXPORT_MAP")),
+             op('menu_search', 'buscar', self.search_ui),
+             op('menu_tree_full', 'lista', self.export_tree),
+             op('menu_export_folder', 'contenido_carpeta', self.export_folder_ui),
+             op('menu_export_all', 'contenido_todo', self.export_all)],
+            [ident.Opcion(self.t('menu_ordenar_titulo')),
+             op('menu_sizes', 'peso', self.export_sizes_ui),
+             op('menu_inventory', 'mas_pesados', self.export_inventory_ui),
+             op('menu_duplicates', 'repetidos', self.export_duplicates_ui)],
+            [op('menu_git_commit', 'commit', self.git_commit_ui),
+             op('menu_git_history', 'historial', self.git_history_ui),
+             op('menu_git_main', 'rama_principal', self.return_to_main_branch_ui)],
+        ])
 
     def _mandar(self, comando, ruta=".", *modificadores):
         """Escribe un comando en el cuadro y lo ejecuta."""
@@ -772,40 +772,32 @@ class ChispitaGUI:
 
     def download_repo_ui(self):
         tema, px = self.tema, self.tema.px
-        dlg, marco = self._nuevo_dialogo(self.t('repo_dialog_title'), 560)
+        d = tema.dialogo(self.t('repo_dialog_title'), 780)
         url, carpeta = tk.StringVar(value=self._url_del_portapapeles()), tk.StringVar(value=self._carpeta_repos_inicial())
         historial = tk.BooleanVar(value=False)
         trabajo = {'hecho': False, 'res': None, 'bytes': 0}
 
-        ttk.Label(marco, text=self.t('repo_dialog_url')).pack(anchor=tk.W)
-        campo_url = ttk.Entry(marco, textvariable=url)
-        campo_url.pack(fill=tk.X, pady=(px(6), 0))
-        ttk.Label(marco, text=self.t('repo_dialog_url_hint'), style="Estado.TLabel").pack(anchor=tk.W, pady=(px(4), px(14)))
-
-        ttk.Label(marco, text=self.t('repo_dialog_folder')).pack(anchor=tk.W)
-        fila = ttk.Frame(marco)
-        fila.pack(fill=tk.X, pady=(px(6), 0))
+        paso = tema.traslado(d.cuerpo, (self.t('from_word'), self.t('repo_from')), (self.t('to_word'), self.t('repo_to')), suelto=True)
+        paso.marco.pack(fill=tk.X)
+        campo_url, _ = tema.campo(paso.de, self.t('repo_dialog_url'), url)
+        ttk.Label(paso.de, text=self.t('repo_dialog_url_hint'), style="Campo.EnTarjeta.TLabel", wraplength=px(310),
+                  justify=tk.LEFT).pack(anchor=tk.W, pady=(px(8), 0))
 
         def examinar():
-            elegida = filedialog.askdirectory(parent=dlg, initialdir=carpeta.get() or None)
+            elegida = filedialog.askdirectory(parent=d.ventana, initialdir=carpeta.get() or None)
             if elegida:
                 carpeta.set(elegida)
 
-        btn_carpeta = ttk.Button(fila, image=tema.icono('carpeta'), command=examinar, padding=px(7))
+        campo_carpeta, fila = tema.campo(paso.para, self.t('repo_dialog_folder'), carpeta)
+        btn_carpeta = tema.boton(fila, "", 'carpeta', examinar, "Icono.EnTarjeta.TButton")
         tema.pista(btn_carpeta, self.t('browse_button'))
-        btn_carpeta.pack(side=tk.RIGHT)
-        campo_carpeta = ttk.Entry(fila, textvariable=carpeta)
-        campo_carpeta.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, px(8)))
+        btn_carpeta.pack(side=tk.LEFT, fill=tk.Y, padx=(px(8), 0))
 
-        estilo = ttk.Style(self.root)
-        estilo.configure("Suelto.Interruptor.TCheckbutton", background=ident.FONDO)
-        chk = ttk.Checkbutton(marco, variable=historial, text="  " + self.t('repo_dialog_history'),
-                              style="Suelto.Interruptor.TCheckbutton", compound=tk.LEFT,
-                              image=(tema.baldosa('capas'), 'selected', tema.baldosa('capas', elegido=True),
-                                     'active', tema.baldosa('capas', encima=True)))
-        chk.pack(anchor=tk.W, pady=(px(14), 0))
-        estado = ttk.Label(marco, style="Estado.TLabel", compound=tk.LEFT, wraplength=px(520), justify=tk.LEFT)
-        estado.pack(anchor=tk.W, pady=(px(14), 0))
+        caja_historial = tema.interruptor(d.cuerpo, self.t('repo_dialog_history'), historial)
+        caja_historial.pack(anchor=tk.W, pady=(px(14), 0))
+        chk = caja_historial.winfo_children()[0]
+        estado = ttk.Label(d.cuerpo, text=" ", style="EnTarjeta.TLabel", wraplength=px(720), justify=tk.LEFT)
+        estado.pack(anchor=tk.W, pady=(px(10), 0))
 
         def worker(u, destino, completo):
             try:
@@ -816,12 +808,12 @@ class ChispitaGUI:
             trabajo['hecho'] = True
 
         def esperar():
-            if not dlg.winfo_exists():
+            if not d.ventana.winfo_exists():
                 return
             if not trabajo['hecho']:
                 mb = trabajo['bytes'] / 1048576
-                estado.config(text=" " + self.t('repo_downloading') + (f" {mb:.1f} MB" if mb else ""))
-                dlg.after(250, esperar)
+                estado.config(text=self.t('repo_downloading') + (f" {mb:.1f} MB" if mb else ""))
+                d.ventana.after(250, esperar)
                 return
             res = trabajo['res']
             self._ocupado(False)
@@ -831,41 +823,42 @@ class ChispitaGUI:
                 self.save_config()
                 self.log_output(f"{self.t('log_project_set')} {self.project_path.get()}")
                 self._estado('repo_status_ok', 'tilde', ident.BIEN)
-                dlg.destroy()
+                d.cerrar()
             else:
                 trabajo.update(hecho=False, res=None, bytes=0)
-                estado.config(text=" " + re.sub(r'^\[\w+\]\s*', '', res['contenido']),
-                              image=tema.icono('alerta', ident.PROBLEMA, 16), foreground=ident.PROBLEMA)
+                paso.mostrar('problema')
+                estado.config(text=re.sub(r'^\[\w+\]\s*', '', res['contenido']), foreground=ident.PROBLEMA)
                 self._estado('status_problem', 'alerta', ident.PROBLEMA)
                 for w in controles:
                     w.state(["!disabled"])
 
-        def bajar(_=None):
+        def bajar():
             if self.is_running:
                 return
             u, c = url.get().strip(), carpeta.get().strip()
             if not u or not c:
-                estado.config(text=" " + self.t('repo_need_both'), foreground=ident.PROBLEMA,
-                              image=tema.icono('alerta', ident.PROBLEMA, 16))
+                paso.mostrar('problema')
+                estado.config(text=self.t('repo_need_both'), foreground=ident.PROBLEMA)
+                (campo_carpeta if u else campo_url).focus_set()
                 return
             self.carpeta_repos = c
             self.save_config()
             self._ocupado(True)
             for w in controles:
                 w.state(["disabled"])
-            estado.config(image=tema.icono('reloj', ident.TEXTO_2, 16), foreground=ident.TEXTO_2)
+            paso.mostrar('marcha')
+            estado.config(foreground=ident.TEXTO_2)
             self._estado('repo_downloading', 'reloj')
             threading.Thread(target=worker, args=(u, c.rstrip('/\\') + '/', historial.get()), daemon=True).start()
             esperar()
 
-        ok, no = self._pie(marco, self.t('repo_dialog_go'), bajar, dlg.destroy)
+        ok = d.boton(self.t('repo_dialog_go'), bajar, principal=True)
+        no = d.boton(self.t('btn_cancel'), d.cerrar)
         controles = [ok, no, campo_url, campo_carpeta, btn_carpeta, chk]
-        campo_url.bind("<Return>", bajar)
         # A mitad de una descarga no se cierra: quedaría una carpeta a medias.
-        cerrar = lambda *_: None if self.is_running else dlg.destroy()
-        dlg.protocol("WM_DELETE_WINDOW", cerrar)
-        dlg.bind("<Escape>", cerrar)
-        self._abrir_dialogo(dlg, campo_url)
+        d.puede_cerrar = lambda: not self.is_running
+        campo_url.icursor(tk.END)
+        d.abrir(campo_url)
 
     def return_to_main_branch_ui(self):
         project = self.project_path.get().strip()
@@ -891,192 +884,95 @@ class ChispitaGUI:
     def git_history_ui(self):
         project = self.project_path.get().strip()
         if not project or not os.path.isdir(project):
-            messagebox.showwarning(self.translator.get('alert_notice_title'), self.translator.get('alert_path_empty'))
+            self._avisar('alert_path_empty')
             return
 
-        dialog = self._create_git_history_dialog(project)
-        self.root.wait_window(dialog)
+        self._dialogo_historial(project)
 
-    def _create_git_history_dialog(self, project_path):
+    def _dialogo_historial(self, project_path):
         from chispita_core.io import get_git_history, is_git_clean, checkout_commit_as_branch, run_git_commit
 
-        class GitHistoryDialog(tk.Toplevel):
-            def __init__(self, parent, path, gui_instance):
-                super().__init__(parent, background=ident.FONDO)
-                self.transient(parent)
-                self.grab_set()
-                self.gui = gui_instance
-                self.path = path
-                
-                self.title(self.gui.translator.get('dialog_git_history_title'))
-                self.geometry(f"{gui_instance.tema.px(800)}x{gui_instance.tema.px(450)}")
+        d = self.tema.dialogo(self.t('dialog_git_history_title'), 800, alto=560, margen=20)
+        versiones = get_git_history(project_path)
+        lista = self.tema.planilla(d.cuerpo, alto=8, quiebre="none")
+        lista.marco.pack(fill=tk.BOTH, expand=True)
 
-                tree_frame = ttk.Frame(self)
-                tree_frame.pack(pady=10, padx=10, fill=tk.BOTH, expand=True)
+        def viajar():
+            if lista.elegida is None:
+                return
+            if not is_git_clean(project_path):
+                run_git_commit("Auto-commit antes del viaje temporal", silencioso=True)
+                self.log_output(self.t('git_err_dirty'))
+            rama = self._pedir_texto(self.t('git_prompt_branch_title'), self.t('git_prompt_branch_msg'), d.ventana)
+            if not rama:
+                return
+            if not re.match(r'^[a-zA-Z0-9\-_]+$', rama):
+                self._avisar('git_err_branch_name', 'problema', 'alert_error_title', d.ventana)
+                return
+            success, err = checkout_commit_as_branch(project_path, versiones[lista.elegida]["hash"], rama)
+            if success:
+                self.log_output(f"{self.t('git_msg_travel_success')} {rama}")
+                d.cerrar()
+            else:
+                self.log_output(f"[ERROR] {err}")
 
-                cols = ("hash", "refs", "msg", "date")
-                self.tree = ttk.Treeview(tree_frame, columns=cols, show="headings", selectmode="browse")
-                
-                self.tree.heading("hash", text=self.gui.translator.get('git_col_hash'))
-                self.tree.heading("refs", text=self.gui.translator.get('git_col_refs'))
-                self.tree.heading("msg", text=self.gui.translator.get('git_col_msg'))
-                self.tree.heading("date", text=self.gui.translator.get('git_col_date'))
-                
-                self.tree.column("hash", width=80, stretch=False)
-                self.tree.column("refs", width=150, stretch=False)
-                self.tree.column("msg", width=450, stretch=True)
-                self.tree.column("date", width=100, stretch=False)
-
-                self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-                scrollbar = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
-                scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-                self.tree.configure(yscrollcommand=scrollbar.set)
-
-                button_frame = ttk.Frame(self)
-                button_frame.pack(pady=(0, 10), padx=10, fill=tk.X)
-
-                self.btn_travel = ttk.Button(button_frame, text=self.gui.translator.get('git_btn_travel'),
-                                             style="Principal.TButton", command=self.on_travel)
-                self.btn_travel.pack(side=tk.RIGHT)
-
-                close_button = ttk.Button(button_frame, text=self.gui.translator.get('btn_close'), command=self.destroy)
-                close_button.pack(side=tk.RIGHT, padx=8)
-
-                self.populate_tree()
-
-            def populate_tree(self):
-                history = get_git_history(self.path)
-                for commit in history:
-                    self.tree.insert("", tk.END, values=(commit["hash"], commit["refs"], commit["msg"], commit["date"]))
-
-            def on_travel(self):
-                selected = self.tree.focus()
-                if not selected: return
-                
-                item = self.tree.item(selected)
-                commit_hash = item["values"][0]
-                
-                if not is_git_clean(self.path):
-                    run_git_commit("Auto-commit antes del viaje temporal", silencioso=True)
-                    self.gui.log_output(self.gui.translator.get('git_err_dirty'))
-                
-                branch_name = self.gui._pedir_texto(
-                    self.gui.translator.get('git_prompt_branch_title'),
-                    self.gui.translator.get('git_prompt_branch_msg')
-                )
-                
-                if not branch_name: return
-                
-                if not re.match(r'^[a-zA-Z0-9\-_]+$', branch_name):
-                    messagebox.showerror("Error", self.gui.translator.get('git_err_branch_name'))
-                    return
-                    
-                success, err = checkout_commit_as_branch(self.path, commit_hash, branch_name)
-                if success:
-                    self.gui.log_output(f"{self.gui.translator.get('git_msg_travel_success')} {branch_name}")
-                    self.destroy()
-                else:
-                    self.gui.log_output(f"[ERROR] {err}")
-
-        return GitHistoryDialog(self.root, project_path, self)
+        btn_viajar = d.boton(self.t('git_btn_travel'), viajar, principal=True)
+        btn_viajar.state(["disabled"])      # hasta elegir a cuál
+        d.boton(self.t('btn_close'), d.cerrar)
+        lista.elegible(lambda i: btn_viajar.state(["!disabled"]))
+        lista.filas([(v["msg"], "   ".join(filter(None, (v["refs"], v["date"], v["hash"])))) for v in versiones])
+        if not versiones:
+            ttk.Label(d.cuerpo, text=self.t('git_history_empty'), style="Campo.EnTarjeta.TLabel").place(
+                relx=0.5, rely=0.5, anchor=tk.CENTER)
+        d.abrir(lista.texto)
 
     def export_folder_ui(self):
         project = self.project_path.get().strip()
         if not project or not os.path.isdir(project):
-            messagebox.showwarning(
-                self.translator.get('alert_notice_title'), 
-                self.translator.get('alert_path_empty')
-            )
+            self._avisar('alert_path_empty')
             return
 
-        dialog = self._create_folder_selector_dialog(project)
-        self.root.wait_window(dialog)
-        
-        folder = dialog.result
+        folder = self._dialogo_carpeta(project)
         if folder:
             self._mandar("EXPORT_FOLDER", folder)
 
-    def _create_folder_selector_dialog(self, project_path):
-        
-        class FolderSelectorDialog(tk.Toplevel):
-            def __init__(self, parent, path, translator):
-                super().__init__(parent, background=ident.FONDO)
-                self.transient(parent)
-                self.grab_set()
-                self.result = None
-                self.translator = translator
-                
-                self.title(self.translator.get('dialog_export_folder_title'))
-                self.geometry("450x550")
+    def _dialogo_carpeta(self, project_path):
+        """El árbol de carpetas del proyecto. Devuelve la elegida como "res://…", o None."""
+        px = self.tema.px
+        d = self.tema.dialogo(self.t('dialog_export_folder_title'), 460, alto=560, margen=16)
+        arbol = ttk.Treeview(d.cuerpo, selectmode="browse", show="tree", style="Carpetas.Treeview")
+        barra = ttk.Scrollbar(d.cuerpo, orient="vertical", command=arbol.yview)
+        barra.pack(side=tk.RIGHT, fill=tk.Y, padx=(px(8), 0))
+        arbol.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        arbol.configure(yscrollcommand=barra.set)
+        dibujo, resultado = self.tema.icono('carpeta'), {'v': None}
 
-                tree_frame = ttk.Frame(self)
-                tree_frame.pack(pady=10, padx=10, fill=tk.BOTH, expand=True)
+        raiz = arbol.insert("", tk.END, text="  " + (os.path.basename(project_path) or project_path), image=dibujo, open=True)
+        rutas, nodos = {raiz: project_path}, {project_path: raiz}
+        for actual, carpetas, _ in os.walk(project_path, topdown=True):
+            if actual not in nodos:
+                continue
+            carpetas.sort()
+            for nombre in carpetas:
+                completa = os.path.join(actual, nombre)
+                nodo = arbol.insert(nodos[actual], tk.END, text="  " + nombre, image=dibujo)
+                rutas[nodo], nodos[completa] = completa, nodo
 
-                self.tree = ttk.Treeview(tree_frame, selectmode="browse", show="tree")
-                self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        def aceptar(_=None):
+            elegida = arbol.focus()
+            if elegida:
+                relativa = os.path.relpath(rutas[elegida], project_path)
+                resultado['v'] = "res://" if relativa == "." else "res://" + relativa.replace("\\", "/")
+            d.cerrar()
 
-                scrollbar = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
-                scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-                self.tree.configure(yscrollcommand=scrollbar.set)
-
-                button_frame = ttk.Frame(self)
-                button_frame.pack(pady=(0, 10), padx=10, fill=tk.X)
-
-                ok_button = ttk.Button(button_frame, text=self.translator.get('btn_accept'),
-                                       style="Principal.TButton", command=self.on_ok)
-                ok_button.pack(side=tk.RIGHT)
-
-                cancel_button = ttk.Button(button_frame, text=self.translator.get('btn_cancel'), command=self.on_cancel)
-                cancel_button.pack(side=tk.RIGHT, padx=8)
-
-                self.path_map = {}
-                self.populate_tree(path)
-                
-                self.tree.bind("<Double-1>", self.on_ok)
-
-            def populate_tree(self, root_path):
-                root_node = self.tree.insert("", tk.END, text=os.path.basename(root_path) or root_path, open=True)
-                self.path_map[root_node] = root_path
-                
-                nodes = {root_path: root_node}
-
-                for root, dirs, _ in os.walk(root_path, topdown=True):
-                    parent_node_id = nodes.get(root)
-                    if not parent_node_id: continue
-                    
-                    dirs.sort()
-                    for d in dirs:
-                        full_path = os.path.join(root, d)
-                        child_node = self.tree.insert(parent_node_id, tk.END, text=d)
-                        self.path_map[child_node] = full_path
-                        nodes[full_path] = child_node
-
-            def on_ok(self, event=None):
-                selected_item = self.tree.focus()
-                if selected_item:
-                    full_path = self.path_map.get(selected_item)
-                    project_root = self.path_map.get(self.tree.get_children("")[0])
-                    
-                    relative_path = os.path.relpath(full_path, project_root)
-                    
-                    if relative_path == ".":
-                        self.result = "res://"
-                    else:
-                        self.result = "res://" + relative_path.replace("\\", "/")
-                self.destroy()
-
-            def on_cancel(self):
-                self.result = None
-                self.destroy()
-
-        return FolderSelectorDialog(self.root, project_path, self.translator)
+        arbol.bind("<Double-1>", aceptar)
+        d.boton(self.t('btn_accept'), aceptar, principal=True)
+        d.boton(self.t('btn_cancel'), d.cerrar)
+        d.abrir(arbol)
+        return resultado['v']
 
     def show_help(self):
-        messagebox.showinfo(
-            self.translator.get('help_dialog_title'),
-            self.translator.get('help_dialog_msg')
-        )
+        self._avisar('help_dialog_msg', 'chispita', 'help_dialog_title')
 
     def copy_guide(self, archivo="guia.txt"):
         guide_path = os.path.join(BASE, archivo)
@@ -1090,10 +986,7 @@ class ChispitaGUI:
             except Exception as e:
                 self.log_output(f"[ERROR] {e}")
         else:
-            messagebox.showwarning(
-                self.translator.get('alert_notice_title'),
-                self.translator.get('alert_guide_not_found')
-            )
+            self._avisar('alert_guide_not_found')
 
     def export_all(self):
         self._mandar("EXPORT_ALL")
@@ -1130,14 +1023,21 @@ class ChispitaGUI:
         if not text:
             return
         self.output_text.config(state=tk.NORMAL)
-        self.output_text.insert(tk.END, datetime.now().strftime("%H:%M:%S  "), 'hora')
-        for linea in text.split("\n"):
-            etiqueta = ()
+        for i, linea in enumerate(text.split("\n")):
+            # El nodo dice cómo salió; el color queda para lo que hay que mirar
+            nodo = tono = ''
             if linea.startswith(("[OK]", "[AUTO]")):
-                etiqueta = 'bien'
-            elif re.match(r'\s*\[(ERROR|WARN|BLO|CRITICAL)', linea):
-                etiqueta = 'problema'
-            self.output_text.insert(tk.END, linea + "\n", etiqueta)
+                # El cierre dice "[OK] Proceso completado." aunque algo haya fallado: ahí el tilde mentiría
+                if not (self._hubo_problema and linea.strip() == self.t('cli_done').strip()):
+                    nodo = 'bien'
+            elif re.match(r'\s*\[WARN', linea):
+                nodo = tono = 'aviso'
+            elif re.match(r'\s*\[(ERROR|BLO|CRITICAL)', linea):
+                nodo = tono = 'problema'
+            marca = (f'nodo:{nodo}',) if nodo else ()
+            if i == 0:
+                self.output_text.insert(tk.END, datetime.now().strftime("%H:%M:%S  "), ('nota', *marca))
+            self.output_text.insert(tk.END, linea + "\n", (*((tono,) if tono else ()), *marca))
         self.output_text.see(tk.END)
         self.output_text.config(state=tk.DISABLED)
 

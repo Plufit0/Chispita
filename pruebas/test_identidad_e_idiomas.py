@@ -7,6 +7,7 @@ import time
 import pytest
 from conftest import RAIZ
 
+import iconos
 import identidad as ident
 from chispita_core.i18n import translator
 
@@ -16,15 +17,18 @@ def test_contraste(nombre, valor, minimo):
     assert valor >= minimo, nombre
 
 
-@pytest.mark.parametrize('nombre', ident.ICONOS)
-def test_iconos_dentro_de_la_grilla(nombre):
-    margen = ident.TRAZO / 2
-    for seg in ident._segmentos(nombre):
-        assert all(margen <= v <= ident.GRILLA - margen for v in seg), seg
+@pytest.mark.parametrize('nombre', iconos.ICONOS)
+def test_iconos_dentro_del_cuadro(nombre):
+    lado = 2 * iconos.CUADRO
+    lienzo = iconos.Lienzo(lado)
+    lienzo.icono(nombre, '#000000')
+    pintados = [i for i, p in enumerate(lienzo.px) if p and p[3]]
+    assert pintados, 'no dibuja nada'
+    assert all(0 < i % lado < lado - 1 and 0 < i // lado < lado - 1 for i in pintados), 'toca el borde'
 
 
 def test_ningun_icono_repetido():
-    dibujos = [repr(d) for d in ident.ICONOS.values()]
+    dibujos = [repr(d) for d in iconos.ICONOS.values()]
     assert len(set(dibujos)) == len(dibujos)
 
 
