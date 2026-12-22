@@ -9,7 +9,7 @@ import io
 import os
 from contextlib import redirect_stdout
 
-from chispita_core import herramientas, ops, repos
+from chispita_core import herramientas, io as motor_io, ops, repos
 from chispita_core.i18n import translator
 
 MAX_CARACTERES = 60000   # ~17.000 tokens; Claude Code corta las respuestas MCP en 25.000
@@ -52,6 +52,19 @@ def bajar_repo(url, destino=None, rama=None, metodo='auto', historial=False):
     return True, res['contenido'] + '\n' + herramientas.resumen(res['ruta'])
 
 
+def deshacer(carpeta='.'):
+    """Vuelve atrás lo último que se aplicó en 'carpeta'. Devuelve (salió_bien, texto)."""
+    from chispita_core import deshacer as d
+    res = d.deshacer(carpeta)
+    if res is None:
+        return False, _t('undo_nada').split('\n')[0]
+    partes = [_t('undo_falla', ruta=ruta, e=motor_io.en_palabras(e)) for ruta, e in res['fallas']] or [_t('undo_listo')]
+    partes += [_t(f'undo_{cual}', l=', '.join(res['resumen'][cual])) for cual in ('vuelven', 'se_van') if res['resumen'][cual]]
+    if res['guardado']:
+        partes.append(f"{_t('undo_guardado')} {res['guardado']}")
+    return not res['fallas'], '\n'.join(partes)
+
+
 def aplicar(texto, carpeta='.', simular=False, commit=False):
     """
     Ejecuta un supertexto en 'carpeta'. Devuelve (salió_bien, texto).
@@ -74,34 +87,20 @@ def aplicar(texto, carpeta='.', simular=False, commit=False):
     def simulado(r):    # en un lote, ops informa 'ok' por archivo y lo marca aparte
         return r.get('status') == 'dry_run' or (r.get('dry_run') and r.get('status') == 'ok')
     mal = sum(1 for r in filas if r.get('status') in ('error', 'skip'))
+    sin_hacer = sum(1 for r in filas if r.get('status') == 'not_applied')
     sim = sum(1 for r in filas if simulado(r))
-    ok = len(filas) - mal - sim
+    ok = len(filas) - mal - sim - sin_hacer
     partes = []
     if filas:
         partes.append(_t('a_resumen', ok=ok, mal=mal, sim=sim))
-    if mal:
-        for r in filas:
-            if r.get('status') in ('error', 'skip'):
-                destino = r.get('path') or r.get('source') or ''
-                partes.append(f"{r['cmd']} {destino}: {r.get('detail') or r.get('error') or r['status']}")
-        # El diagnóstico (p. ej. qué hay de verdad donde no coincidió un bloque).
-        partes += _diagnosticos(registro.getvalue())
+    if res['trabado']:
+        partes.append(_t('cli_nada_a_medias'))
+    for r in filas:
+        if r.get('status') in ('error', 'skip'):
+            destino = r.get('path') or r.get('source') or ''
+            partes.append(f"{r['cmd']} {destino}: {r.get('detail') or r.get('error') or r['status']}")
     for r in [r for r in filas if simulado(r)][:100]:
         partes.append(f"{r['source']} -> {r['dest']}" if r.get('dest') else f"{r['cmd']} {r.get('path') or ''}")
     partes += [e['contenido'] for e in res['exports']]
     return mal == 0, '\n'.join(p for p in partes if p) or _t('a_nada')
 
-
-def _diagnosticos(registro):
-    """Rescata del registro los avisos de REPLACE_BLOCK con su fragmento real."""
-    marca, corte = _t('io_diag_similar'), ('[', '---')
-    salida, dentro = [], False
-    for linea in registro.split('\n'):
-        if linea.startswith(marca):
-            dentro = True
-            salida.append(linea)
-        elif dentro and (linea.startswith(corte) or not linea.strip() and len(salida) > 40):
-            dentro = False
-        elif dentro:
-            salida.append(linea)
-    return ['\n'.join(salida).rstrip()] if salida else []

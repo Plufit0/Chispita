@@ -1,9 +1,11 @@
 import os
+import re
 import shutil
 import stat
 import subprocess
 import sys
 import threading
+from functools import lru_cache
 
 # En Windows, evita que parpadee una consola negra por cada comando de git.
 SIN_VENTANA = {'creationflags': 0x08000000} if os.name == 'nt' else {}
@@ -47,16 +49,60 @@ def pide_simulacro(valor):
     return valor is not None and str(valor).strip().lower() not in ('false', 'falso', '0', 'no', 'off')
 
 
+def es_raiz_personal(ruta):
+    """La carpeta personal o la raíz de un disco."""
+    ruta = os.path.normcase(os.path.realpath(ruta))
+    return os.path.dirname(ruta) == ruta or ruta == os.path.normcase(os.path.realpath(os.path.expanduser('~')))
+
+
 def es_intocable(ruta):
     """
     Carpetas que ningún comando puede borrar: la del proyecto (donde se está
     parado), cualquiera que la contenga, la personal y la raíz de un disco.
     """
     ruta = os.path.normcase(os.path.realpath(ruta))
-    if os.path.dirname(ruta) == ruta or ruta == os.path.normcase(os.path.realpath(os.path.expanduser('~'))):
+    if es_raiz_personal(ruta):
         return True
     aca = os.path.normcase(os.path.realpath(os.getcwd()))
     return aca == ruta or aca.startswith(ruta + os.sep)
+
+
+_RESERVADOS = {'con', 'prn', 'aux', 'nul', *(f'{p}{n}' for p in ('com', 'lpt') for n in range(1, 10))}
+
+
+def es_de_git(ruta):
+    """Adentro de .git hay archivos que git ejecuta solo: ningún comando escribe ahí. Windows también acepta
+    '.git.', '.GIT ' y 'git~1' para el mismo lugar."""
+    partes = (p.rstrip(' .').lower() for p in ruta.replace('\\', '/').split('/'))
+    return any(p == '.git' or p.startswith('git~') for p in partes)
+
+
+@lru_cache(maxsize=8)
+def _de_verdad(carpeta):
+    return os.path.normcase(os.path.realpath(carpeta))
+
+
+def motivo_prohibido(ruta, windows=os.name == 'nt'):
+    """
+    Por qué un CREAR, REPLACE_BLOCK o ELIMINAR no puede tocar esa ruta (clave de i18n), o None si puede. Solo se
+    trabaja adentro de la carpeta elegida, también cuando se llega por un enlace.
+    """
+    base = _de_verdad(os.getcwd())
+    completa = os.path.abspath(ruta)
+    lugares = [os.path.join(os.path.realpath(os.path.dirname(completa)), os.path.basename(completa))]
+    if os.path.islink(completa) or os.path.isdir(completa):     # las uniones de Windows no figuran como enlace
+        lugares.append(os.path.realpath(completa))
+    for r in lugares:
+        r = os.path.normcase(r)
+        if r != base and not r.startswith(base.rstrip(os.sep) + os.sep):
+            return 'ops_d_intocable' if es_intocable(ruta) else 'io_afuera'
+        if es_de_git(r[len(base):]):
+            return 'io_es_git'
+    if windows:
+        for parte in os.path.relpath(ruta or '.').replace('\\', '/').split('/'):
+            if re.search(r'[<>:"|?*\x00-\x1f]', parte) or parte.split('.')[0].strip().lower() in _RESERVADOS:
+                return 'io_nombre_malo'
+    return None
 
 
 def borrar_carpeta(ruta):

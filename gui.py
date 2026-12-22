@@ -12,12 +12,17 @@ import importlib.util
 from datetime import datetime
 import hashlib
 
+import iconos
 import identidad as ident
-from chispita_core import repos
+from chispita_core import deshacer, repos
 from chispita_core.i18n import translator
+from chispita_core.parser import ordenes
 from chispita_core.utils import correr
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+# Va acá porque iconos.py es el mismo archivo en las dos herramientas.
+iconos.ICONOS.setdefault("deshacer", [(1, "l", [(4.5, 8.5), (19.5, 8.5), (19.5, 19.5), (8, 19.5)], 5),
+                                      (2, "l", [(9, 4), (4.5, 8.5), (9, 13)])])
 FIN = "<<<" + "END>>>"      # partida para que el parser no se confunda al leer este archivo
 
 # ==========================================
@@ -119,6 +124,7 @@ class ChispitaGUI:
         self.temp_comandos, self.temp_exports = base_temp + ".txt", base_temp + ".json"
         self.textos = []        # (control, clave): lo que cambia al cambiar de idioma
         self._hubo_problema = self._hay_resultado = False
+        self._para_recordar = None
         self._para_deshacer = 0     # letras que guarda Ctrl+Z del cuadro de comandos
         # Antes que nada: la ventana de idioma es la primera que se ve y ya tiene que llevar la marca
         root.iconphoto(True, *(self.tema.marca('chispita', lado) for lado in (64, 48, 32, 24, 16)))
@@ -368,14 +374,7 @@ class ChispitaGUI:
     def _ordenes(texto):
         """En qué renglones empieza cada orden del supertexto, con el mismo criterio que el parser: lo que está adentro
         de una orden (hasta su cierre) no cuenta."""
-        renglones, adentro = [], False
-        for n, renglon in enumerate(texto.split("\n"), 1):
-            if adentro:
-                adentro = not renglon.startswith(FIN)
-            elif re.match(r'^---\w+(:.+?)?---\s*$', renglon):
-                renglones.append(n)
-                adentro = True
-        return renglones
+        return [renglon for renglon, _ in ordenes(texto)]
 
     def _vacio(self, _=None):
         """La ayuda del cuadro de comandos se ve solo mientras no hay nada escrito."""
@@ -542,6 +541,8 @@ class ChispitaGUI:
             if not isinstance(content, str) or not content.strip():
                 raise tk.TclError("Contenido no es texto")
                 
+            # Un emoji cortado al medio no se puede guardar ni ejecutar
+            content = content.encode('utf-16', 'surrogatepass').decode('utf-16', 'replace')
             self._poner_comandos(content)
             self.start_execution_thread()
         except tk.TclError:
@@ -601,31 +602,37 @@ class ChispitaGUI:
         project = self.project_path.get()
         if not project: 
             return self._avisar('alert_no_project', 'problema', 'alert_error_title')
+        if not os.path.isdir(project):
+            return self._avisar('alert_path_empty', 'problema', 'alert_error_title')
         
         commands = self.commands_text.get("1.0", tk.END).strip()
         if not commands: 
             return self._avisar('alert_no_commands', 'problema', 'alert_error_title')
         
-        if "---" not in commands or "<<<END>>>" not in commands:
-            self.log_output(self.translator.get('log_invalid_supertext'))
+        pedidos = [comando for _, comando in ordenes(commands)]
+        self._olvidar_problema()
+        if not pedidos:
+            self._sin_comandos()
             return
-            
+        # Copiar la guía y tocar "Pegar y ejecutar" es fácil, y los ejemplos que trae son comandos de verdad
+        if re.match(r'CHISPITA - |GUÍA TÉCNICA PARA IA|CHISPITA v2', commands):
+            self.log_output(self.t('log_es_la_guia'))
+            self._estado('status_problem_solo', 'alerta', ident.PROBLEMA)
+            return
+
         clean_commands = commands.strip()
         cmd_hash = self.get_hash(clean_commands)
         proj_key = os.path.normpath(project)
         
-        if proj_key not in self.history_data:
-            self.history_data[proj_key] = []
-            
-        if cmd_hash in self.history_data[proj_key]:
+        # Mirar dos veces lo mismo es normal: solo se pregunta por lo que cambia algo
+        cambia = any(not p.startswith('EXPORT_') for p in pedidos)
+        self._para_recordar = (proj_key, cmd_hash) if cambia else None
+        if cambia and cmd_hash in self.history_data.get(proj_key, ()):
             respuesta = self.tema.preguntar('repetir', self.t('alert_dejavu_title'), self.t('alert_dejavu_msg'),
                                             self.t('btn_yes'), self.t('btn_no'))
             if not respuesta:
                 self.log_output(self.translator.get('log_dejavu_cancel'))
                 return
-        else:
-            self.history_data[proj_key].append(cmd_hash)
-            self.save_history()
 
         self._ocupado(True)
         self._hubo_problema = self._hay_resultado = False
@@ -663,9 +670,8 @@ class ChispitaGUI:
             
             self.msg_queue.put(("LOG", out_str + err_str))
             
-            if re.search(r'^---EXPORT_', original_commands, re.MULTILINE):
-                self.msg_queue.put(("CHECK_EXPORT", None))
-                
+            self.msg_queue.put(("CHECK_EXPORT", None))
+
         except Exception as e:
             self.msg_queue.put(("LOG", f"[ERROR CRITICO THREAD] {e}"))
         finally:
@@ -684,8 +690,10 @@ class ChispitaGUI:
                     self.check_and_copy_export()
                 elif msg_type == "FINISH":
                     self._ocupado(False)
+                    if not self._hubo_problema:
+                        self._recordar()
                     if self._hubo_problema:
-                        self._estado('status_problem', 'alerta', ident.PROBLEMA)
+                        self._estado('status_problem' if self._es_problema() else 'status_problem_solo', 'alerta', ident.PROBLEMA)
                     elif self._hay_resultado:
                         self._estado('status_export', 'tilde', ident.BIEN)
                     else:
@@ -708,13 +716,86 @@ class ChispitaGUI:
                 
                 if self.current_exports:
                     self._hay_resultado = True
-                    self.log_output(self.translator.get('log_export_ready'))
-                    self.btn_save_export.state(["!disabled"])
-                    # Contorno de acento, quieto: marca dónde está lo que se esperaba. No cambia de texto ni de tamaño.
-                    self.btn_copy.state(["!disabled"])
-                    self.btn_copy.config(style="Destacado.TButton")
+                    self.log_output(self.t('log_problema_listo' if self._es_problema() else 'log_export_ready'))
+                    self._ofrecer_resultado()
             except Exception as e:
                 self.log_output(f"{self.translator.get('log_export_read_temp_error')} {e}")
+
+    def _ofrecer_resultado(self):
+        self.btn_save_export.state(["!disabled"])
+        # Contorno de acento, quieto: marca dónde está lo que se esperaba. No cambia de texto ni de tamaño.
+        self.btn_copy.state(["!disabled"])
+        self.btn_copy.config(style="Destacado.TButton")
+
+    def _es_problema(self):
+        """Si lo que hay para copiar es lo que salió mal, contado para la IA."""
+        return any(e['tipo'] == 'EXPORT_PROBLEMAS' for e in self.current_exports)
+
+    def _olvidar_problema(self):
+        """Lo que salió mal la vez pasada no se copia después de una que salió bien."""
+        if self._es_problema():
+            self.current_exports = []
+            self.btn_copy.state(["disabled"])
+            self.btn_copy.config(style="TButton")
+            self.btn_save_export.state(["disabled"])
+
+    def _sin_comandos(self):
+        """Lo pegado no es para Chispita. Casi siempre es que al chat no se le dio la guía: queda lista para copiar."""
+        with open(self._guia_corta(), encoding='utf-8') as f:
+            guia = f.read()
+        # La guía termina pidiendo que conteste "Listo": acá se espera la respuesta de verdad
+        guia = guia.rstrip().rsplit("\n", 1)[0]
+        self.current_exports = [{'tipo': 'EXPORT_PROBLEMAS', 'contenido': self.t('inf_sin_comandos') + "\n\n" + guia}]
+        self.log_output(self.t('log_sin_comandos'))
+        self._ofrecer_resultado()
+        self._estado('status_problem', 'alerta', ident.PROBLEMA)
+
+    def _recordar(self):
+        """Anota lo que se ejecutó bien, para avisar si se pega dos veces. Lo que falló se puede reintentar sin preguntas."""
+        if self._para_recordar:
+            proyecto, huella = self._para_recordar
+            hechos = self.history_data.setdefault(proyecto, [])
+            if huella not in hechos:
+                hechos.append(huella)
+                self.save_history()
+            self._para_recordar = None
+
+    def undo_ui(self):
+        """Muestra qué va a pasar y, si la persona quiere, deja los archivos como antes de la última ejecución."""
+        project = self.project_path.get().strip()
+        if self.is_running:
+            return
+        if not project or not os.path.isdir(project):
+            return self._avisar('alert_path_empty')
+        datos = deshacer.ultimo(project)
+        if datos is None:
+            return self._avisar('undo_nada', titulo='undo_title')
+        que = self._sin_trabar(lambda: deshacer.resumen(datos))
+
+        def lista(rutas):
+            texto = ', '.join(rutas[:6])
+            return self.t('undo_y_mas', l=texto, n=len(rutas) - 6) if len(rutas) > 6 else texto
+        partes = [self.t('undo_pregunta', fecha=datos.get('fecha', ''))]
+        partes += [self.t(clave, l=lista(que[cual])) for clave, cual in (
+            ('undo_vuelven', 'vuelven'), ('undo_se_van', 'se_van'), ('undo_cambiados', 'cambiados')) if que[cual]]
+        if not self.tema.preguntar('deshacer', self.t('undo_title'), '\n\n'.join(partes), self.t('undo_boton'), self.t('btn_cancel')):
+            return
+        from chispita_core.io import en_palabras, run_git_commit
+
+        def hacer():
+            res = deshacer.deshacer(project)
+            if res and res['commit'] and not res['fallas']:
+                run_git_commit(self.t('undo_commit'), silencioso=True, cwd=project)
+            return res
+        res = self._sin_trabar(hacer)
+        self._olvidar_problema()
+        for ruta, e in res['fallas']:
+            self.log_output(self.t('undo_falla', ruta=ruta, e=en_palabras(e)))
+        if not res['fallas']:
+            self.log_output(self.t('undo_listo'))
+        if res['guardado']:
+            self.log_output(f"{self.t('undo_guardado')} {res['guardado']}")
+        self._estado(*(('status_problem_solo', 'alerta', ident.PROBLEMA) if res['fallas'] else ('status_done', 'tilde', ident.BIEN)))
 
     def copy_result(self):
         self.btn_copy.config(style="TButton")
@@ -768,7 +849,7 @@ class ChispitaGUI:
         op = lambda clave, icono, accion: ident.Opcion(self.t(clave), accion, icono)
         # Pegado al botón y hacia arriba, para que no se salga de la ventana.
         self.menu_abierto = self.tema.menu(self.btn_menu, [
-            [op('menu_copy_guide_short', 'guia_corta', lambda: self.copy_guide('guia_corta.txt')),
+            [op('menu_copy_guide_short', 'guia_corta', lambda: self.copy_guide(self._guia_corta())),
              op('menu_copy_guide', 'guia', self.copy_guide),
              op('menu_connect_claude', 'conectar', self.copy_claude_command)],
             [op('menu_overview', 'vistazo', lambda: self._mandar("EXPORT_OVERVIEW")),
@@ -782,7 +863,8 @@ class ChispitaGUI:
              op('menu_sizes', 'peso', self.export_sizes_ui),
              op('menu_inventory', 'mas_pesados', self.export_inventory_ui),
              op('menu_duplicates', 'repetidos', self.export_duplicates_ui)],
-            [op('menu_git_commit', 'commit', self.git_commit_ui),
+            [op('menu_undo', 'deshacer', self.undo_ui),
+             op('menu_git_commit', 'commit', self.git_commit_ui),
              op('menu_git_history', 'historial', self.git_history_ui),
              op('menu_git_main', 'rama_principal', self.return_to_main_branch_ui)],
         ])
@@ -888,7 +970,7 @@ class ChispitaGUI:
                 trabajo.update(hecho=False, res=None, bytes=0)
                 paso.mostrar('problema')
                 estado.config(text=re.sub(r'^\[\w+\]\s*', '', res['contenido']), foreground=ident.PROBLEMA)
-                self._estado('status_problem', 'alerta', ident.PROBLEMA)
+                self._estado('status_problem_solo', 'alerta', ident.PROBLEMA)
                 for w in controles:
                     w.state(["!disabled"])
 
@@ -1077,6 +1159,9 @@ class ChispitaGUI:
 
     def show_help(self):
         self._avisar('help_dialog_msg', 'chispita', 'help_dialog_title')
+
+    def _guia_corta(self):
+        return os.path.join(BASE, 'guia_corta_en.txt' if self.translator.language == 'en' else 'guia_corta.txt')
 
     def copy_guide(self, archivo="guia.txt"):
         guide_path = os.path.join(BASE, archivo)

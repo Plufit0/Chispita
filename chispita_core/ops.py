@@ -28,7 +28,7 @@ import hashlib
 import shutil
 from datetime import datetime
 from chispita_core.i18n import translator
-from chispita_core.utils import es_intocable, pide_simulacro
+from chispita_core.utils import es_de_git, es_intocable, pide_simulacro
 
 
 def _t(clave, **kw):
@@ -642,12 +642,12 @@ def batch_move(ruta_destino, lineas, mods, config):
     results = []
     lineas_out = [_t('ops_move_title', dry=dry_tag, n=len(pares))]
     exitos = 0
-    simulado = {} if dry else None
+    simulado = dict(config.get('_simulado') or {}) if dry else None
     for origen, dest in pares:
         if dest is None:
             estado, detalle, dest = 'error', _t('ops_d_sin_flecha'), '?'
         else:
-            estado, detalle = _mover_uno(origen, dest, simulado)
+            estado, detalle = _mover_uno(origen, dest, simulado, config.get('_respaldo'))
         if estado == 'ok':
             exitos += 1
         results.append({'cmd': 'BATCH_MOVE', 'source': origen.replace('\\', '/'),
@@ -664,7 +664,7 @@ def batch_move(ruta_destino, lineas, mods, config):
             'affected': exitos, 'blocked': False}
 
 
-def _mover_uno(origen, dest, simulado):
+def _mover_uno(origen, dest, simulado, respaldo=None):
     """
     Nunca pisa. En el simulacro, 'simulado' anota {ruta: existe} para que dos
     archivos al mismo destino se informen igual que al mover de verdad.
@@ -674,6 +674,8 @@ def _mover_uno(origen, dest, simulado):
 
     if not existe(origen):
         return 'error', _t('ops_d_src_missing')
+    if es_de_git(dest):
+        return 'error', _t('io_es_git')
     # En Windows 'Foto.jpg' y 'foto.jpg' son el mismo archivo: cambiar solo eso no pisa nada.
     solo_mayusculas = origen != dest and os.path.normcase(origen) == os.path.normcase(dest)
     if existe(dest) and not solo_mayusculas:
@@ -683,6 +685,8 @@ def _mover_uno(origen, dest, simulado):
         simulado[os.path.normcase(dest)] = True
         return 'ok', _t('ops_d_sim')
     try:
+        if respaldo is not None:
+            respaldo.movido(origen, dest)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         shutil.move(origen, dest)
         return 'ok', ''
@@ -727,9 +731,9 @@ def batch_rename(ruta_base, mods, config):
     results = []
     lineas_out = [_t('ops_rename_title', dry=dry_tag, n=len(candidatos))]
     exitos = 0
-    simulado = {} if dry else None
+    simulado = dict(config.get('_simulado') or {}) if dry else None
     for origen, dest in candidatos:
-        estado, detalle = _mover_uno(origen, dest, simulado)
+        estado, detalle = _mover_uno(origen, dest, simulado, config.get('_respaldo'))
         if estado == 'ok':
             exitos += 1
         results.append({'cmd': 'BATCH_RENAME', 'source': origen.replace('\\', '/'),

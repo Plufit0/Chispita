@@ -40,8 +40,7 @@ def _huecos(texto):
 def test_cada_texto_en_los_dos_idiomas(clave):
     d = translator.data[clave]
     assert set(d) == {'es', 'en'} and d['es'].strip() and d['en'].strip()
-    if clave not in ('log_invalid_supertext',):
-        assert _huecos(d['es']) == _huecos(d['en'])
+    assert _huecos(d['es']) == _huecos(d['en'])
 
 
 def test_no_falta_ningun_texto():

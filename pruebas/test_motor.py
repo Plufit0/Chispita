@@ -35,9 +35,9 @@ def test_reemplazo_conserva_saltos_de_windows(tmp_path):
 
 def test_reemplazo_fallido_muestra_lo_que_hay_de_verdad(tmp_path):
     (tmp_path / 'a.py').write_text('x = 0\n\ndef volar(n):\n    return n\n')
-    ok, texto = acciones.aplicar(REEMPLAZO.format(f='a.py', v='def volar(n):\n  return n', n='z'), tmp_path)
+    ok, texto = acciones.aplicar(REEMPLAZO.format(f='a.py', v='def volar(n):\n    return m', n='z'), tmp_path)
     assert not ok
-    assert '3-' in texto and '    return n' in texto
+    assert 'renglones 3-' in texto and '    return n' in texto
     assert (tmp_path / 'a.py').read_text().startswith('x = 0')
 
 

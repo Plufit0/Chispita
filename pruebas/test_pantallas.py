@@ -17,7 +17,7 @@ OPCIONES = ['menu_copy_guide_short', 'menu_copy_guide', 'menu_connect_claude',
             'menu_overview', 'menu_map', 'menu_search', 'menu_tree_full', 'menu_tree_folders',
             'menu_export_folder', 'menu_export_all',
             'menu_sizes', 'menu_inventory', 'menu_duplicates',
-            'menu_git_commit', 'menu_git_history', 'menu_git_main']
+            'menu_undo', 'menu_git_commit', 'menu_git_history', 'menu_git_main']
 
 
 @pytest.fixture
@@ -259,12 +259,97 @@ def test_comando_repetido(abrir, monkeypatch, tmp_path):
     corridas = []
     monkeypatch.setattr(app, '_run_process', lambda *_: corridas.append(1))
     app.project_path.set(str(tmp_path))
-    app.commands_text.insert('1.0', '---EXPORT_TREE:.---\n<<<' + 'END>>>')
+    app.commands_text.insert('1.0', '---CREAR:a.txt---\nx\n<<<' + 'END>>>')
     app.history_data = {os.path.normpath(str(tmp_path)): [app.get_hash(app.commands_text.get('1.0', 'end').strip())]}
     con(app.root, app.start_execution_thread, lambda d: boton(d, 'No').invoke())
     assert not app.is_running and translator.get('log_dejavu_cancel').strip() in app.output_text.get('1.0', 'end')
     con(app.root, app.start_execution_thread, lambda d: boton(d, 'Sí').invoke())
     assert app.is_running
+
+
+def _pegar(app, texto):
+    """Copiar la respuesta y tocar "Pegar y ejecutar"."""
+    app.root.clipboard_clear()
+    app.root.clipboard_append(texto)
+    app.root.update()
+    app.paste_and_execute()
+    limite = time.monotonic() + 30
+    while app.is_running and time.monotonic() < limite:
+        app.root.update()
+        time.sleep(0.02)
+
+
+@pytest.fixture
+def en_proyecto(abrir, tmp_path):
+    app = abrir()
+    (tmp_path / 'p').mkdir()
+    (tmp_path / 'p' / 'a.txt').write_text('uno\n')
+    app.project_path.set(str(tmp_path / 'p'))
+    return app
+
+
+FIN = '<<<' + 'END>>>'
+MAL = '---CREAR:n.txt---\nx\n' + FIN + '\n---REPLACE_BLOCK:a.txt---\n<<<' + 'OLD>>>\ntres\n<<<' + 'NEW>>>\ndos\n' + FIN
+
+
+def test_lo_que_salio_mal_queda_para_copiar(en_proyecto, tmp_path):
+    app = en_proyecto
+    _pegar(app, MAL)
+    assert app._estado_actual[0] == 'status_problem' and not (tmp_path / 'p' / 'n.txt').exists()
+    app.copy_result()
+    para_la_ia = app.root.clipboard_get()
+    assert 'a.txt' in para_la_ia and translator.get('inf_pedido_todo') in para_la_ia
+    # Lo que falló se puede reintentar sin que pregunte por repetido, y al salir bien ya no se ofrece copiar
+    (tmp_path / 'p' / 'a.txt').write_text('tres\n')
+    _pegar(app, MAL)
+    assert (tmp_path / 'p' / 'a.txt').read_text() == 'dos\n'
+    assert app._estado_actual[0] == 'status_done' and app.btn_copy.instate(['disabled'])
+
+
+def test_mirar_dos_veces_no_pregunta(en_proyecto):
+    for _ in range(2):
+        _pegar(en_proyecto, '---EXPORT_TREE:.---\n' + FIN)
+        assert en_proyecto._estado_actual[0] == 'status_export'
+
+
+@pytest.mark.parametrize('idioma,guia', [('es', 'guia_corta.txt'), ('en', 'guia_corta_en.txt')])
+def test_una_respuesta_sin_comandos_da_la_guia(en_proyecto, idioma, guia):
+    app = en_proyecto
+    if idioma == 'en':
+        app.toggle_language()
+    _pegar(app, '```python\nprint("hola")\n```')
+    app.copy_result()
+    texto = app.root.clipboard_get()
+    completa = open(os.path.join(RAIZ, guia), encoding='utf-8').read().rstrip().split('\n')
+    assert completa[0] in texto and completa[-1] not in texto, 'pide la respuesta de nuevo, no "Listo"'
+
+
+@pytest.mark.parametrize('guia', ['guia.txt', 'guia_corta.txt', 'guia_corta_en.txt'])
+def test_pegar_la_guia_no_ejecuta_sus_ejemplos(en_proyecto, tmp_path, guia):
+    _pegar(en_proyecto, open(os.path.join(RAIZ, guia), encoding='utf-8').read())
+    assert os.listdir(tmp_path / 'p') == ['a.txt']
+    assert translator.get('log_es_la_guia') in en_proyecto.output_text.get('1.0', 'end')
+
+
+def test_deshacer_desde_el_menu(en_proyecto, tmp_path):
+    app, a = en_proyecto, tmp_path / 'p' / 'a.txt'
+    con(app.root, app.undo_ui, lambda d: tecla(d, 'Return'))       # todavía no hay nada
+    _pegar(app, MAL.replace('tres', 'uno'))
+    assert a.read_text() == 'dos\n' and translator.get('log_se_puede_deshacer') in app.output_text.get('1.0', 'end')
+    dicho = []
+    con(app.root, app.undo_ui, lambda d: dicho.append(leer(d)), lambda d: boton(d, 'Cancelar').invoke())
+    assert a.read_text() == 'dos\n' and 'a.txt' in dicho[0] and 'n.txt' in dicho[0]
+    con(app.root, app.undo_ui, lambda d: boton(d, 'Deshacer').invoke())
+    assert a.read_text() == 'uno\n' and not (tmp_path / 'p' / 'n.txt').exists()
+
+
+def test_la_carpeta_ya_no_esta(abrir, tmp_path):
+    app = abrir()
+    app.project_path.set(str(tmp_path / 'borrada'))
+    app.commands_text.insert('1.0', MAL)
+    dicho = []
+    con(app.root, app.start_execution_thread, lambda d: dicho.append(leer(d)), lambda d: tecla(d, 'Return'))
+    assert translator.get('alert_path_empty') in dicho[0] and not app.is_running
 
 
 @pytest.mark.parametrize('orden,clave', [('start_execution_thread', 'alert_no_project'), ('open_project_folder', 'alert_path_empty'),

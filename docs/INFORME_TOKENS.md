@@ -53,7 +53,7 @@ Tokens que entran a la conversación para resolver la misma tarea. Menos es mejo
 |---|---|
 | Exportar todo es carísimo y casi nunca hace falta | `EXPORT_OVERVIEW`, `EXPORT_MAP`, `EXPORT_SEARCH`, y pedir solo unas líneas (`archivo:10-40`) |
 | El árbol dibujado costaba el doble que un listado común | `EXPORT_TREE` sale compacto y saltea lo que el proyecto ignora |
-| La guía que se pega en cada chat pesa 4.173 tokens | Guía corta de 898 |
+| La guía que se pega en cada chat pesa 4.173 tokens | Guía corta de 689 (589 en inglés). La completa bajó a 2.020 |
 | Al ordenar la PC, la IA escribe rutas larguísimas, y escribir cuesta 5 veces más que leer | Rutas relativas con `base:` |
 | Si un reemplazo no coincidía, había que volver a mandar el archivo entero | Ahora muestra las líneas que hay de verdad en ese lugar |
 

@@ -1,5 +1,20 @@
 # Novedades de Chispita 2.2
 
+**Nada a medias, y se puede volver atrás**
+- Si un cambio de la respuesta no se puede hacer, no se hace ninguno. Antes quedaban algunos sí y otros no.
+- Menú > Deshacer lo último, con o sin git. Te muestra qué va a pasar antes de hacerlo, y si después tocaste algo a mano te guarda una copia.
+- Lo que escribe la IA no puede salir de la carpeta que elegiste ni meterse en la carpeta interna de git.
+- Los archivos viejos de Windows conservan su formato: antes daban error o cambiaban enteros.
+
+**Entiende mejor a los chatbots**
+- Se banca marcas de código en el medio, comillas raras, texto corrido, rayas largas y cierres mal escritos.
+- Si la IA puso "el resto queda igual" en lugar del código, frena: antes se borraba ese resto.
+- Si el texto a cambiar aparece varias veces, avisa. Antes cambiaba el primero, fuera o no.
+- Cuando algo falla, "Copiar resultado" deja lista la explicación para pegársela a la IA.
+- Si la respuesta no trae comandos, "Copiar resultado" le recuerda a la IA cómo contestar.
+- Mirar dos veces lo mismo, o reintentar algo que falló, ya no pregunta por "comando repetido".
+- Hay guía corta en inglés: se copia sola si la ventana está en inglés.
+
 **Se ve distinta**
 - Ventana clara, con el diseño de Arte e Iconografía y tu llama. Arriba se ve qué va de la IA a tu proyecto, y en el medio cómo salió.
 - La salida marca cada paso con un tilde, un aviso o una cruz.
@@ -17,14 +32,14 @@
 **Gasta menos**
 - Tenías razón a medias: la versión anterior no ahorraba, esta sí, para explorar. Los números están en el informe.
 - La IA ahora puede pedir un vistazo, un mapa del código o una búsqueda, sin que le mandes todo el proyecto.
-- Hay una guía corta para pegar en los chats: ocupa casi cinco veces menos.
+- Hay una guía corta para pegar en los chats: ocupa seis veces menos que la guía de antes. La completa también se achicó, a la mitad.
 
 **No rompe nada de más**
 - Si la IA mandaba "eliminar" sin decir qué, se borraba el proyecto entero. Ahora se niega.
 - Un filtro mal escrito mandaba todo a la papelera. Ahora frena y avisa.
 - El simulacro no toca nada, lo escriba como lo escriba la IA, y dice lo mismo que va a pasar de verdad.
 - Reemplazar un texto cambia solo ese texto, sin tocar el resto del archivo.
-- Si la respuesta de la IA vino cortada, te avisa qué quedó sin hacer.
+- Si la respuesta de la IA vino cortada, te avisa y no hace nada.
 - Antes de viajar a otra versión, guarda tu proyecto. Antes guardaba la carpeta equivocada.
 
 **Más liviana**
