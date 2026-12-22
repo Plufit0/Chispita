@@ -63,9 +63,6 @@ _EXACTO = re.compile(r'^---(\w+)(?::([^\r\n]+?))?---[ \t]*\r?$', re.MULTILINE)
 _PARECIDO = re.compile(
     '^(' + _ADORNO + ')' + _RAYAS + r'[ \t]*(' + _NOMBRES + r')[ \t]*(?::([^\r\n]*?))?[ \t]*(' + _RAYAS + ')?'
     + _ADORNO + r'\r?$', re.MULTILINE | re.IGNORECASE)
-# Para encontrar rápido los renglones donde vale la pena probar la segunda
-_PISTA = re.compile(r'[-—–―][ \t]*(?:' + _NOMBRES + r')\b', re.IGNORECASE)
-_FIN_EXACTO = re.compile('^' + re.escape(TAG_END), re.MULTILINE)
 
 
 def _etiqueta(nombres):
@@ -142,11 +139,25 @@ class _Orden:
         self.cerrado = exacto or bool(m.group(4))       # sin las rayas del final, la ruta pudo venir cortada
 
 
+def _renglones_con(texto, marca, al_principio=False):
+    """Dónde empieza cada renglón que tiene (o que empieza con) 'marca'. Se usa en cada tecla que se escribe en la
+    ventana: buscar así es varias veces más rápido que probar una expresión en cada renglón."""
+    if al_principio:
+        if texto.startswith(marca):
+            yield 0
+        marca = '\n' + marca
+    i = texto.find(marca)
+    while i >= 0:
+        yield i + 1 if al_principio else texto.rfind('\n', 0, i) + 1
+        i = i + 1 if al_principio else texto.find('\n', i)
+        i = texto.find(marca, i) if i >= 0 else -1
+
+
 def _encabezados(texto):
     """Todos los renglones que son un encabezado, en orden."""
-    hallados = {m.start(): _Orden(m, True) for m in _EXACTO.finditer(texto)}
-    for pista in _PISTA.finditer(texto):
-        inicio = texto.rfind('\n', 0, pista.start()) + 1
+    exactos = (_EXACTO.match(texto, i) for i in _renglones_con(texto, '---', al_principio=True))
+    hallados = {m.start(): _Orden(m, True) for m in exactos if m}
+    for inicio in {i for raya in ('--', '—', '–', '―') for i in _renglones_con(texto, raya)}:
         m = inicio not in hallados and _PARECIDO.match(texto, inicio)
         if not m:
             continue
@@ -164,7 +175,7 @@ def _bloques(texto):
     Lo que está adentro de un comando, hasta su cierre, es contenido y no cuenta como comando.
     """
     todos = _encabezados(texto)
-    cierres = [m.start() for m in _FIN_EXACTO.finditer(texto)]
+    cierres = list(_renglones_con(texto, TAG_END, al_principio=True))
     inicios = [o.inicio for o in todos]
     # Desde cada posición, cuál es el próximo comando conocido (cualquiera, y escrito tal cual)
     proximo, proximo_exacto = [len(todos)] * (len(todos) + 1), [len(todos)] * (len(todos) + 1)
