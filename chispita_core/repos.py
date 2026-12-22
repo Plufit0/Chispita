@@ -22,7 +22,7 @@ import zipfile
 from urllib.parse import quote, unquote, urlparse
 
 from chispita_core.i18n import translator
-from chispita_core.utils import correr
+from chispita_core.utils import borrar_carpeta, correr
 
 MAX_ZIP = 2 * 1024 ** 3            # descarga máxima
 MAX_DESCOMPRIMIDO = 8 * 1024 ** 3  # contra zips tramposos
@@ -154,6 +154,15 @@ def _rama_de_resto(url, resto):
     return max(candidatas, key=len) if candidatas else None
 
 
+def _limpiar_a_medias(carpeta, existia):
+    """Si git se cortó, deja todo como estaba: la carpeta vacía, o sin carpeta."""
+    for nombre in os.listdir(carpeta) if os.path.isdir(carpeta) else ():
+        ruta = os.path.join(carpeta, nombre)
+        (borrar_carpeta if os.path.isdir(ruta) and not os.path.islink(ruta) else os.remove)(ruta)
+    if os.path.isdir(carpeta) and not existia:
+        os.rmdir(carpeta)
+
+
 def _clonar(info, destino, rama, historial):
     if not rama and info['resto']:
         rama = _rama_de_resto(info['clonar'], info['resto'])
@@ -209,6 +218,8 @@ def descomprimir(archivo_zip, destino):
         for m in miembros:
             if stat.S_ISLNK(m.external_attr >> 16):
                 continue    # los enlaces simbólicos no hacen falta y son un riesgo
+            if '.git' in m.filename.replace('\\', '/').lower().split('/'):
+                continue    # una configuración de git ajena puede hacer que git ejecute cosas
             z.extract(m, raiz)
 
 
@@ -281,6 +292,7 @@ def bajar(url, destino=None, rama=None, metodo='auto', historial=False, avance=N
             raise ErrorRepo(_t('repo_ya_existe', ruta=final.replace('\\', '/')))
 
         usado, errores = None, []
+        existia = os.path.isdir(final)
         if info['clonar'] and metodo != 'zip':
             if hay_git():
                 try:
@@ -291,6 +303,7 @@ def bajar(url, destino=None, rama=None, metodo='auto', historial=False, avance=N
                     raise
                 except (ErrorRepo, subprocess.TimeoutExpired, OSError) as e:
                     errores.append(f"git: {e}")
+                    _limpiar_a_medias(final, existia)
             elif metodo == 'git':
                 raise ErrorRepo(_t('repo_sin_git'))
         if not usado and metodo != 'git':
@@ -302,7 +315,7 @@ def bajar(url, destino=None, rama=None, metodo='auto', historial=False, avance=N
         if not usado:
             raise ErrorRepo(_t('repo_fallo', url=url) + ' ' + ' · '.join(errores)
                             + ' ' + _t('repo_pista'))
-    except ErrorRepo as e:
+    except (ErrorRepo, OSError, ValueError) as e:     # ValueError: 'https://servidor:abc/...'
         txt = str(e)
         return {'ok': False, 'contenido': txt if txt.startswith('[') else f"[ERROR] {txt}",
                 'ruta': None, 'metodo': None}

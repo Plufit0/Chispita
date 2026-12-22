@@ -116,13 +116,18 @@ def test_servidor_mcp(proyecto):
         {'id': 6, 'method': 'tools/call', 'params': {'name': 'aplicar', 'arguments': {
             'carpeta': str(proyecto), 'supertexto': f'---GIT_COMMIT:ñ---\n{FIN}\n', 'simular': True}}},
         {'id': 7, 'method': 'ping'},
+        # Pedidos rotos: se contestan, y el servidor sigue en pie
+        {'id': 8, 'method': 'tools/list', 'params': [1]},
+        {'id': 9, 'method': 'tools/call', 'params': {'name': 'mapa', 'arguments': 'x'}},
+        {'id': 10, 'method': 'tools/call', 'params': {'name': 'mapa', 'arguments': {'ruta': 'no-esta-\ud800'}}},
+        {'id': 11, 'method': 'ping'},
     ]
     entrada = ''.join(json.dumps({'jsonrpc': '2.0', **p}) + '\n' for p in pedidos) + 'esto no es json\n'
     r = subprocess.run([sys.executable, os.path.join(RAIZ, 'chispita_mcp.py')], input=entrada.encode(),
                        capture_output=True, timeout=60)
     lineas = r.stdout.decode('utf-8').splitlines()
     resp = {m['id']: m for m in map(json.loads, lineas)}
-    assert len(lineas) == 9 and b'\r' not in r.stdout
+    assert len(lineas) == 13 and b'\r' not in r.stdout
     assert resp[0]['error']['code'] == -32601
     assert resp[1]['result']['protocolVersion'] == '2025-06-18'
     herramientas = resp[2]['result']['tools']
@@ -132,3 +137,5 @@ def test_servidor_mcp(proyecto):
     assert resp[5]['error']['code'] == -32602
     assert not resp[6]['result']['isError']
     assert resp[7]['result'] == {} and resp[None]['error']['code'] == -32700
+    assert resp[8]['error']['code'] == -32602
+    assert resp[9]['result']['isError'] and resp[10]['result']['isError'] and resp[11]['result'] == {}

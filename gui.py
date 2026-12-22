@@ -618,7 +618,7 @@ class ChispitaGUI:
                 msg_type, data = self.msg_queue.get_nowait()
                 
                 if msg_type == "LOG":
-                    if re.search(r'^\s*\[(ERROR|WARN|BLO|CRITICAL)', data, re.MULTILINE):
+                    if re.search(r'^\s*\[(ERROR|WARN|SKIP|BLO|CRITICAL)', data, re.MULTILINE):
                         self._hubo_problema = True
                     self.log_output(data)
                 elif msg_type == "CHECK_EXPORT":
@@ -716,6 +716,7 @@ class ChispitaGUI:
              op('menu_map', 'mapa', lambda: self._mandar("EXPORT_MAP")),
              op('menu_search', 'buscar', self.search_ui),
              op('menu_tree_full', 'lista', self.export_tree),
+             op('menu_tree_folders', 'carpeta', lambda: self._mandar("EXPORT_TREE_FOLDERS")),
              op('menu_export_folder', 'contenido_carpeta', self.export_folder_ui),
              op('menu_export_all', 'contenido_todo', self.export_all)],
             [ident.Opcion(self.t('menu_ordenar_titulo')),
@@ -872,7 +873,7 @@ class ChispitaGUI:
             return
             
         if not is_git_clean(project):
-            run_git_commit("Auto-commit al volver a main", silencioso=True)
+            run_git_commit("Auto-commit al volver a main", silencioso=True, cwd=project)
             self.log_output(self.translator.get('git_err_dirty'))
             
         success, err = checkout_main_branch(project)
@@ -901,7 +902,7 @@ class ChispitaGUI:
             if lista.elegida is None:
                 return
             if not is_git_clean(project_path):
-                run_git_commit("Auto-commit antes del viaje temporal", silencioso=True)
+                run_git_commit("Auto-commit antes del viaje temporal", silencioso=True, cwd=project_path)
                 self.log_output(self.t('git_err_dirty'))
             rama = self._pedir_texto(self.t('git_prompt_branch_title'), self.t('git_prompt_branch_msg'), d.ventana)
             if not rama:
@@ -1030,7 +1031,7 @@ class ChispitaGUI:
                 # El cierre dice "[OK] Proceso completado." aunque algo haya fallado: ahí el tilde mentiría
                 if not (self._hubo_problema and linea.strip() == self.t('cli_done').strip()):
                     nodo = 'bien'
-            elif re.match(r'\s*\[WARN', linea):
+            elif re.match(r'\s*\[(WARN|SKIP)', linea):
                 nodo = tono = 'aviso'
             elif re.match(r'\s*\[(ERROR|BLO|CRITICAL)', linea):
                 nodo = tono = 'problema'

@@ -1,30 +1,23 @@
 import os
 import click
 import sys
-import io
 import json
 
 # --- FIX CRÍTICO: Forzar salida UTF-8 en consolas Windows ---
 # Esto evita el crash cuando Python intenta imprimir emojis o caracteres especiales
-if sys.stdout.encoding != 'utf-8':
-    try:
-        sys.stdout.reconfigure(encoding='utf-8')
-    except AttributeError:
-        # Fallback para versiones antiguas de Python
-        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 # -----------------------------------------------------------
 
-from datetime import datetime
 from chispita_core.parser import parsear_supertexto
 from chispita_core.io import (
-    crear_archivo, eliminar_archivo, replace_block, limpiar_ruta, leer_con_saltos,
+    crear_archivo, eliminar_archivo, replace_block, limpiar_ruta, leer_crudo, reemplazar_texto,
     export_file, export_folder, export_all, run_git_commit, generar_arbol
 )
 from chispita_core import herramientas, ops, repos
 from chispita_core.i18n import translator
+from chispita_core.utils import es_intocable, pide_simulacro
 
-# Comandos que modifican el disco (para auto-commit git y para el log).
-COMANDOS_MODIFICADORES = ['CREAR', 'ELIMINAR', 'REPLACE_BLOCK']
 # Comandos declarativos nuevos que devuelven contenido para copiar/guardar.
 COMANDOS_EXPORT = ('EXPORT_ALL', 'EXPORT_FOLDER', 'EXPORT_FILE', 'EXPORT_TREE',
                    'EXPORT_TREE_FOLDERS', 'EXPORT_INVENTORY', 'EXPORT_SIZES',
@@ -46,21 +39,61 @@ def _extraer_config(comandos):
     return config
 
 
-def _simular_edicion(c_type, ruta, cmd):
-    """En simulacro no se escribe: solo se informa (y se verifica el bloque OLD)."""
-    if c_type == 'CREAR':
+class _Simulacro:
+    """
+    No escribe nada: comprueba que cada paso se podría hacer, contando con los
+    anteriores (crear un archivo y después cambiarlo tiene que dar bien).
+    """
+    def __init__(self):
+        self.textos = {}    # ruta completa -> contenido que tendría, o None si ya no estaría
+
+    def _clave(self, ruta):
+        return os.path.normcase(os.path.abspath(limpiar_ruta(ruta)))
+
+    def _leer(self, clave):
+        """Contenido que tendría el archivo; None si no estaría o no es texto."""
+        carpeta = clave
+        while carpeta != os.path.dirname(carpeta):
+            if carpeta in self.textos:
+                return self.textos[carpeta] if carpeta == clave else None
+            carpeta = os.path.dirname(carpeta)
+        try:
+            return leer_crudo(clave)
+        except (OSError, UnicodeDecodeError):
+            return None
+
+    def crear(self, ruta, contenido):
+        self.textos[self._clave(ruta)] = contenido
         print(f"{translator.get('cli_dry_create')} {ruta}")
         return 'dry_run'
-    destino = limpiar_ruta(ruta)
-    try:
-        encontrado = cmd['contenido_old'] in leer_con_saltos(destino)[0]
-    except (OSError, UnicodeDecodeError):
-        encontrado = False
-    if encontrado:
+
+    def reemplazar(self, ruta, viejo, nuevo):
+        clave = self._clave(ruta)
+        texto = self._leer(clave)
+        texto = None if texto is None else reemplazar_texto(texto, viejo, nuevo)
+        if texto is None:
+            print(f"{translator.get('io_warn_old_not_found')} {ruta}.")
+            return 'error'
+        self.textos[clave] = texto
         print(f"{translator.get('cli_dry_replace')} {ruta}")
         return 'dry_run'
-    print(f"{translator.get('io_warn_old_not_found')} {ruta}.")
-    return 'error'
+
+    def eliminar(self, ruta):
+        clave = self._clave(ruta)
+        adentro = [r for r in self.textos if r.startswith(clave + os.sep)]
+        esta = self.textos[clave] is not None if clave in self.textos else (
+            os.path.exists(clave) or any(self.textos[r] is not None for r in adentro))
+        if not esta:
+            print(f"{translator.get('io_warn_del_no_exist')} {ruta}")
+            return 'error'
+        if es_intocable(clave):
+            print(f"{translator.get('io_err_del')} {ruta}: {translator.get('ops_d_intocable')}")
+            return 'error'
+        for r in adentro:
+            del self.textos[r]
+        self.textos[clave] = None
+        print(f"{translator.get('cli_dry_delete')} {ruta}")
+        return 'dry_run'
 
 
 def procesar_supertexto(contenido, dry_run=False, auto_commit=True):
@@ -77,7 +110,7 @@ def procesar_supertexto(contenido, dry_run=False, auto_commit=True):
     config = _extraer_config(comandos)
     if dry_run:
         config['dry_run'] = 'true'
-    dry_global = _es_si(config.get('dry_run'))
+    dry_global = pide_simulacro(config.get('dry_run'))
     formato_global = (config.get('format') or 'text').strip().lower()
     if dry_global:
         print(translator.get('cli_dry_global'))
@@ -85,8 +118,8 @@ def procesar_supertexto(contenido, dry_run=False, auto_commit=True):
     print(f"{translator.get('cli_executing')} {len(comandos)} {translator.get('cli_ops')}")
     exports_a_guardar = []
     commit_manual_realizado = False
-    contador_comandos = {}
-    resumen_exitos = {}
+    simulacro = _Simulacro()
+    hechos = {}            # comando -> rutas que cambiaron de verdad
     resultados_json = []   # contrato de salida estructurado
 
     for cmd in comandos:
@@ -94,39 +127,30 @@ def procesar_supertexto(contenido, dry_run=False, auto_commit=True):
         ruta = cmd['ruta']
         mods = cmd.get('modificadores', {})
         lineas = cmd.get('lineas', [])
-        contador_comandos[c_type] = contador_comandos.get(c_type, 0) + 1
+        simular = dry_global or pide_simulacro(mods.get('dry_run'))
 
         try:
-            tipo_resumen = None
+            if cmd.get('error'):
+                detalle = translator.get(cmd['error'])
+                print(f"[ERROR] {c_type} {ruta or ''}: {detalle}")
+                resultados_json.append({'cmd': c_type, 'path': ruta, 'status': 'error', 'error': detalle})
 
-            if c_type == 'CONFIG':
+            elif c_type == 'CONFIG':
                 continue
 
-            elif c_type in ('CREAR', 'REPLACE_BLOCK') and dry_global:
-                estado = _simular_edicion(c_type, ruta, cmd)
-                resultados_json.append({'cmd': c_type, 'path': ruta, 'status': estado})
-
-            elif c_type == 'CREAR':
-                ok = crear_archivo(ruta, cmd['contenido'])
-                tipo_resumen = 'CREADO' if ok else None
-                resultados_json.append({'cmd': 'CREAR', 'path': ruta,
-                                        'status': 'ok' if ok else 'error'})
-
-            elif c_type == 'ELIMINAR':
-                if dry_global or _es_si(mods.get('dry_run')):
-                    print(f"{translator.get('cli_dry_delete')} {ruta}")
-                    resultados_json.append({'cmd': 'ELIMINAR', 'path': ruta, 'status': 'dry_run'})
+            elif c_type in ('CREAR', 'ELIMINAR', 'REPLACE_BLOCK'):
+                if c_type == 'ELIMINAR':
+                    ops.revisar_pedido(mods, lineas)
+                    estado = simulacro.eliminar(ruta) if simular else eliminar_archivo(ruta)
+                elif c_type == 'CREAR':
+                    estado = (simulacro.crear if simular else crear_archivo)(ruta, cmd['contenido'])
                 else:
-                    ok = eliminar_archivo(ruta)
-                    tipo_resumen = 'ELIMINADO' if ok else None
-                    resultados_json.append({'cmd': 'ELIMINAR', 'path': ruta,
-                                            'status': 'ok' if ok else 'error'})
-
-            elif c_type == 'REPLACE_BLOCK':
-                ok = replace_block(ruta, cmd['contenido_old'], cmd['contenido_new'])
-                tipo_resumen = 'REEMPLAZADO' if ok else None
-                resultados_json.append({'cmd': 'REPLACE_BLOCK', 'path': ruta,
-                                        'status': 'ok' if ok else 'error'})
+                    estado = (simulacro.reemplazar if simular else replace_block)(
+                        ruta, cmd['contenido_old'], cmd['contenido_new'])
+                if estado is True:
+                    hechos.setdefault(c_type, []).append(ruta or '')
+                resultados_json.append({'cmd': c_type, 'path': ruta, 'status':
+                                        {True: 'ok', False: 'error'}.get(estado, estado)})
 
             elif c_type in ('BATCH_MOVE', 'BATCH_RENAME', 'TRASH'):
                 res = _ejecutar_destructivo(c_type, ruta, lineas, mods, config)
@@ -137,7 +161,7 @@ def procesar_supertexto(contenido, dry_run=False, auto_commit=True):
                                             'error': res['contenido']})
 
             elif c_type == 'DOWNLOAD_REPO':
-                if dry_global or _es_si(mods.get('dry_run')):
+                if simular:
                     print(f"{translator.get('cli_dry_repo')} {ruta}")
                     resultados_json.append({'cmd': c_type, 'path': ruta, 'status': 'dry_run'})
                 else:
@@ -149,6 +173,8 @@ def procesar_supertexto(contenido, dry_run=False, auto_commit=True):
 
             elif c_type.startswith('EXPORT_'):
                 print(f"{translator.get('cli_prep_export')} {c_type} ({ruta or '.'})")
+                if simular:     # el resultado se muestra, pero no se escribe en exports/
+                    mods = {k: v for k, v in mods.items() if k != 'output_to'}
                 contenido_export = _ejecutar_export(c_type, ruta, mods, config)
                 if contenido_export:
                     exports_a_guardar.append({'tipo': c_type, 'contenido': contenido_export})
@@ -167,25 +193,17 @@ def procesar_supertexto(contenido, dry_run=False, auto_commit=True):
                 resultados_json.append({'cmd': c_type, 'path': ruta, 'status': 'error',
                                         'error': 'unknown command'})
 
-            if tipo_resumen:
-                resumen_exitos.setdefault(tipo_resumen, []).append(ruta)
-
         except Exception as e_cmd:
             print(f"{translator.get('cli_fail_cmd')} {c_type} ({ruta}): {e_cmd}")
             resultados_json.append({'cmd': c_type, 'path': ruta, 'status': 'error', 'error': str(e_cmd)})
 
-    etiquetas_resumen = {'CREADO': translator.get('sum_created'),
-                         'ELIMINADO': translator.get('sum_deleted'),
-                         'REEMPLAZADO': translator.get('sum_replaced')}
-    for tipo, archivos in resumen_exitos.items():
-        print(f"[OK] {etiquetas_resumen[tipo]} ({len(archivos)}): "
-              f"{'; '.join(a for a in archivos if a)}")
+    etiquetas_resumen = {'CREAR': 'sum_created', 'ELIMINAR': 'sum_deleted', 'REPLACE_BLOCK': 'sum_replaced'}
+    for tipo, archivos in hechos.items():
+        print(f"[OK] {translator.get(etiquetas_resumen[tipo])} ({len(archivos)}): {'; '.join(archivos)}")
 
-    # Auto-commit git (solo si hubo cambios reales y no es dry run)
-    comandos_ejecutados = [c for c in COMANDOS_MODIFICADORES if c in contador_comandos]
-    if auto_commit and not dry_global and not commit_manual_realizado and comandos_ejecutados:
-        resumen = "; ".join([f"{v} {k}" for k, v in contador_comandos.items()
-                             if k in COMANDOS_MODIFICADORES])
+    # Auto-commit git (solo si hubo cambios reales)
+    if auto_commit and hechos and not commit_manual_realizado:
+        resumen = "; ".join(f"{len(rutas)} {tipo}" for tipo, rutas in hechos.items())
         try:
             run_git_commit(f"Chispita: {resumen}", silencioso=True)
         except Exception as e_git:
@@ -281,6 +299,7 @@ def _ejecutar_export(c_type, ruta, mods, config=None):
 
 
 def _ejecutar_destructivo(c_type, ruta, lineas, mods, config):
+    ops.revisar_pedido(mods, lineas)
     if c_type == 'BATCH_MOVE':
         return ops.batch_move(ruta, lineas, mods, config)
     if c_type == 'BATCH_RENAME':

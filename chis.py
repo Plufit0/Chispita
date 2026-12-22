@@ -27,7 +27,7 @@ from chispita_core import acciones, herramientas  # noqa: E402
 
 for _canal in (sys.stdout, sys.stderr):
     if hasattr(_canal, 'reconfigure'):
-        _canal.reconfigure(encoding='utf-8')
+        _canal.reconfigure(encoding='utf-8', errors='replace')
 
 SOLO = click.option('--solo', help='Solo estos patrones, separados por coma: *.py,src')
 EXCLUIR = click.option('--excluir', help='Saltear estos patrones, separados por coma')

@@ -28,6 +28,7 @@ import hashlib
 import shutil
 from datetime import datetime
 from chispita_core.i18n import translator
+from chispita_core.utils import es_intocable, pide_simulacro
 
 
 def _t(clave, **kw):
@@ -132,6 +133,29 @@ def _lista_mod(mods, clave):
 # ==========================================================================
 #  RECORRIDO CON FILTROS
 # ==========================================================================
+def _medida(mods, clave, convertir):
+    """Un filtro que no se entiende frena todo: ignorarlo hacía entrar también lo que había que dejar afuera."""
+    valor = mods.get(clave)
+    medida = convertir(valor)
+    if medida is None and valor is not None:
+        raise ValueError(_t('ops_filtro_malo', clave=clave, valor=valor))
+    return medida
+
+
+def revisar_pedido(mods, lineas=()):
+    """
+    Antes de mover o borrar: frena si hay un modificador que no existe o que vino
+    vacío ('older_then: 6m', 'only:'). Pasarlo por alto haría más de lo pedido.
+    """
+    for clave in ('only', 'exclude', 'depth'):
+        if clave in mods and not mods[clave].strip():
+            raise ValueError(_t('ops_filtro_malo', clave=clave, valor=''))
+    for linea in lineas:
+        m = re.match(r'([A-Za-z_][\w-]+)\s*:(\s|$)', linea)
+        if m and '->' not in linea and not os.path.lexists(linea):
+            raise ValueError(_t('ops_mod_desconocido', clave=m.group(1)))
+
+
 def _coincide_alguno(nombre, patrones):
     return any(fnmatch.fnmatch(nombre, p) or nombre == p for p in patrones)
 
@@ -155,11 +179,11 @@ def iter_files(base, mods):
     follow = _bool_mod(mods, 'follow_junctions', False)
     depth = mods.get('depth')
     depth = int(depth) if depth not in (None, '') else None
-    min_size = parse_size(mods.get('min_size'))
-    max_size = parse_size(mods.get('max_size'))
+    min_size = _medida(mods, 'min_size', parse_size)
+    max_size = _medida(mods, 'max_size', parse_size)
     campo_fecha = (mods.get('by') or 'mtime').strip().lower()
-    older = parse_age(mods.get('older_than'))
-    newer = parse_age(mods.get('newer_than'))
+    older = _medida(mods, 'older_than', parse_age)
+    newer = _medida(mods, 'newer_than', parse_age)
     ahora = time.time()
 
     base = os.path.abspath(base)
@@ -398,8 +422,10 @@ def _quizas_output_to(contenido, mods, ruta, prefijo='export'):
         return contenido
     exports_dir = os.path.join(os.getcwd(), 'exports')
     try:
+        ruta_salida = os.path.abspath(os.path.join(exports_dir, destino))
+        if not ruta_salida.startswith(exports_dir + os.sep):
+            raise ValueError(_t('ops_output_afuera'))
         os.makedirs(exports_dir, exist_ok=True)
-        ruta_salida = os.path.join(exports_dir, destino)
         with open(ruta_salida, 'w', encoding='utf-8', newline='') as f:
             f.write(contenido)
         return _t('ops_output_ok', destino=destino, n=len(contenido))
@@ -561,7 +587,7 @@ def _chequear_tope(cantidad, mods, config):
 
 
 def _es_dry_run(mods, config):
-    return _bool_mod(mods, 'dry_run', False) or _bool_mod(config, 'dry_run', False)
+    return pide_simulacro(mods.get('dry_run')) or pide_simulacro(config.get('dry_run'))
 
 
 # ==========================================================================
@@ -577,7 +603,7 @@ def batch_move(ruta_destino, lineas, mods, config):
     esa carpeta: con muchas líneas ahorra casi la mitad de los tokens.
     """
     base = mods.get('base')
-    pares = []  # (origen, destino)
+    pares = []  # (origen, destino); sin destino = renglón que no se entiende
     if ruta_destino:
         destino_dir = _resolver(ruta_destino, base)
         for origen in lineas:
@@ -586,6 +612,7 @@ def batch_move(ruta_destino, lineas, mods, config):
     else:
         for l in lineas:
             if '->' not in l:
+                pares.append((l, None))
                 continue
             o, d = l.split('->', 1)
             o, d = _resolver(o.strip(), base), d.strip()
@@ -603,12 +630,17 @@ def batch_move(ruta_destino, lineas, mods, config):
     results = []
     lineas_out = [_t('ops_move_title', dry=dry_tag, n=len(pares))]
     exitos = 0
+    simulado = {} if dry else None
     for origen, dest in pares:
-        estado, detalle = _mover_uno(origen, dest, dry)
+        if dest is None:
+            estado, detalle, dest = 'error', _t('ops_d_sin_flecha'), '?'
+        else:
+            estado, detalle = _mover_uno(origen, dest, simulado)
         if estado == 'ok':
             exitos += 1
         results.append({'cmd': 'BATCH_MOVE', 'source': origen.replace('\\', '/'),
-                        'dest': dest.replace('\\', '/'), 'status': estado, 'detail': detalle})
+                        'dest': dest.replace('\\', '/'), 'status': estado, 'detail': detalle,
+                        **({'dry_run': True} if dry else {})})
         lineas_out.append(f"  [{estado.upper()}] {origen.replace(chr(92), '/')} -> "
                           f"{dest.replace(chr(92), '/')}" + (f"  ({detalle})" if detalle else ""))
 
@@ -620,12 +652,23 @@ def batch_move(ruta_destino, lineas, mods, config):
             'affected': exitos, 'blocked': False}
 
 
-def _mover_uno(origen, dest, dry):
-    if not os.path.exists(origen):
+def _mover_uno(origen, dest, simulado):
+    """
+    Nunca pisa. En el simulacro, 'simulado' anota {ruta: existe} para que dos
+    archivos al mismo destino se informen igual que al mover de verdad.
+    """
+    def existe(ruta):
+        return (simulado or {}).get(os.path.normcase(ruta), os.path.lexists(ruta))
+
+    if not existe(origen):
         return 'error', _t('ops_d_src_missing')
-    if os.path.exists(dest):
+    # En Windows 'Foto.jpg' y 'foto.jpg' son el mismo archivo: cambiar solo eso no pisa nada.
+    solo_mayusculas = origen != dest and os.path.normcase(origen) == os.path.normcase(dest)
+    if existe(dest) and not solo_mayusculas:
         return 'skip', _t('ops_d_dest_exists')
-    if dry:
+    if simulado is not None:
+        simulado[os.path.normcase(origen)] = False
+        simulado[os.path.normcase(dest)] = True
         return 'ok', _t('ops_d_sim')
     try:
         os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -672,12 +715,14 @@ def batch_rename(ruta_base, mods, config):
     results = []
     lineas_out = [_t('ops_rename_title', dry=dry_tag, n=len(candidatos))]
     exitos = 0
+    simulado = {} if dry else None
     for origen, dest in candidatos:
-        estado, detalle = _mover_uno(origen, dest, dry)
+        estado, detalle = _mover_uno(origen, dest, simulado)
         if estado == 'ok':
             exitos += 1
         results.append({'cmd': 'BATCH_RENAME', 'source': origen.replace('\\', '/'),
-                        'dest': dest.replace('\\', '/'), 'status': estado, 'detail': detalle})
+                        'dest': dest.replace('\\', '/'), 'status': estado, 'detail': detalle,
+                        **({'dry_run': True} if dry else {})})
         lineas_out.append(f"  [{estado.upper()}] {os.path.basename(origen)} -> "
                           f"{os.path.basename(dest)}" + (f"  ({detalle})" if detalle else ""))
     if not candidatos:
@@ -703,7 +748,7 @@ def trash(ruta, lineas, mods, config):
     tiene_filtros = any(k in mods for k in ('only', 'exclude', 'min_size', 'max_size',
                                             'older_than', 'newer_than', 'depth'))
     if ruta:
-        ruta_abs = os.path.abspath(ruta)
+        ruta_abs = _resolver(ruta, mods.get('base'))
         if os.path.isdir(ruta_abs) and tiene_filtros:
             objetivos = [a for a, _ in iter_files(ruta_abs, mods)]
         else:
@@ -726,7 +771,7 @@ def trash(ruta, lineas, mods, config):
         if estado == 'ok':
             exitos += 1
         results.append({'cmd': 'TRASH', 'path': obj.replace('\\', '/'),
-                        'status': estado, 'detail': detalle})
+                        'status': estado, 'detail': detalle, **({'dry_run': True} if dry else {})})
         lineas_out.append(f"  [{estado.upper()}] {obj.replace(chr(92), '/')}"
                           + (f"  ({detalle})" if detalle else ""))
     if not objetivos:
@@ -741,8 +786,10 @@ def trash(ruta, lineas, mods, config):
 
 
 def _trash_uno(obj, dry):
-    if not os.path.exists(obj):
+    if not os.path.lexists(obj):
         return 'error', _t('ops_d_missing')
+    if es_intocable(obj):
+        return 'error', _t('ops_d_intocable')
     if dry:
         return 'ok', _t('ops_d_sim')
     if not _HAY_SEND2TRASH:

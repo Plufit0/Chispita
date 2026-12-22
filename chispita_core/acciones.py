@@ -70,12 +70,12 @@ def aplicar(texto, carpeta='.', simular=False, commit=False):
     if not res['comandos']:
         return False, _t('cli_no_cmds')
     filas = res['results']
-    # En una simulación por lotes, ops informa 'ok' en cada archivo.
-    es_sim = simular or any(r.get('status') == 'dry_run' for r in filas)
-    ok = sum(1 for r in filas if r.get('status') == 'ok' and not simular)
+
+    def simulado(r):    # en un lote, ops informa 'ok' por archivo y lo marca aparte
+        return r.get('status') == 'dry_run' or (r.get('dry_run') and r.get('status') == 'ok')
     mal = sum(1 for r in filas if r.get('status') in ('error', 'skip'))
-    sim = sum(1 for r in filas if r.get('status') == 'dry_run'
-              or (simular and r.get('status') == 'ok'))
+    sim = sum(1 for r in filas if simulado(r))
+    ok = len(filas) - mal - sim
     partes = []
     if filas:
         partes.append(_t('a_resumen', ok=ok, mal=mal, sim=sim))
@@ -86,12 +86,8 @@ def aplicar(texto, carpeta='.', simular=False, commit=False):
                 partes.append(f"{r['cmd']} {destino}: {r.get('detail') or r.get('error') or r['status']}")
         # El diagnóstico (p. ej. qué hay de verdad donde no coincidió un bloque).
         partes += _diagnosticos(registro.getvalue())
-    if es_sim:
-        for r in filas[:100]:
-            if r.get('dest') and r.get('status') == 'ok':
-                partes.append(f"{r['source']} -> {r['dest']}")
-            elif r.get('status') in ('ok', 'dry_run'):
-                partes.append(f"{r['cmd']} {r.get('path') or ''}")
+    for r in [r for r in filas if simulado(r)][:100]:
+        partes.append(f"{r['source']} -> {r['dest']}" if r.get('dest') else f"{r['cmd']} {r.get('path') or ''}")
     partes += [e['contenido'] for e in res['exports']]
     return mal == 0, '\n'.join(p for p in partes if p) or _t('a_nada')
 

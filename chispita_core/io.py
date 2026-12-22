@@ -1,9 +1,10 @@
 import os
+import re
 import subprocess
 import shutil
 import difflib
 
-from chispita_core.utils import correr
+from chispita_core.utils import borrar_carpeta, correr, es_intocable
 
 # Configuración de extensiones válidas para exportar
 EXTENSIONES_VALIDAS = [
@@ -25,12 +26,14 @@ def crear_archivo(ruta, contenido):
     from chispita_core.i18n import translator
     try:
         ruta_limpia = limpiar_ruta(ruta)
+        # Se convierte antes de abrir: si el texto no se puede guardar, lo que había sigue ahí.
+        datos = contenido.encode('utf-8')
         directorio = os.path.dirname(ruta_limpia)
         if directorio:
             os.makedirs(directorio, exist_ok=True)
         
-        with open(ruta_limpia, 'w', encoding='utf-8', newline='\n') as f:
-            f.write(contenido)
+        with open(ruta_limpia, 'wb') as f:
+            f.write(datos)
         return True
     except Exception as e:
         print(f"{translator.get('io_err_create')} {ruta}: {e}")
@@ -43,24 +46,39 @@ def eliminar_archivo(ruta):
         if not os.path.exists(ruta_limpia):
             print(f"{translator.get('io_warn_del_no_exist')} {ruta_limpia}")
             return False
+        if es_intocable(ruta_limpia):
+            print(f"{translator.get('io_err_del')} {ruta}: {translator.get('ops_d_intocable')}")
+            return False
         
-        if os.path.isfile(ruta_limpia):
+        if os.path.isfile(ruta_limpia) or os.path.islink(ruta_limpia):
             os.remove(ruta_limpia)
         elif os.path.isdir(ruta_limpia):
-            shutil.rmtree(ruta_limpia)
+            borrar_carpeta(ruta_limpia)
             
         return True
     except Exception as e:
         print(f"{translator.get('io_err_del')} {ruta}: {e}")
         return False
 
-def leer_con_saltos(ruta):
-    """Devuelve (texto con '\\n', salto original) para poder conservar CRLF al escribir."""
+def leer_crudo(ruta):
+    """El texto tal cual está en el disco, con sus saltos de línea."""
     with open(ruta, 'r', encoding='utf-8', newline='') as f:
-        crudo = f.read()
-    if '\r\n' in crudo:
-        return crudo.replace('\r\n', '\n'), '\r\n'
-    return crudo, '\n'
+        return f.read()
+
+
+def reemplazar_texto(crudo, viejo, nuevo):
+    """
+    Cambia la primera aparición de 'viejo' y nada más: el resto del archivo queda
+    igual byte por byte. '\\n' y '\\r\\n' valen lo mismo al buscar, y lo nuevo se
+    escribe con el salto que usa el archivo. Devuelve None si no está.
+    """
+    viejo, nuevo = viejo.replace('\r\n', '\n'), nuevo.replace('\r\n', '\n')
+    m = re.search(re.escape(viejo).replace('\\\n', '\r?\n'), crudo)
+    if not m:
+        return None
+    if '\r\n' in m.group() or ('\n' not in m.group() and '\r\n' in crudo):
+        nuevo = nuevo.replace('\n', '\r\n')
+    return crudo[:m.start()] + nuevo + crudo[m.end():]
 
 
 def fragmento_parecido(contenido, buscado, max_lineas=20):
@@ -68,7 +86,7 @@ def fragmento_parecido(contenido, buscado, max_lineas=20):
     Cuando el bloque OLD no coincide, muestra lo que el archivo tiene DE VERDAD
     en ese lugar. Así la IA corrige el bloque sin volver a pedir todo el archivo.
     """
-    reales = contenido.split('\n')
+    reales = contenido.replace('\r\n', '\n').rstrip('\n').split('\n')
     limpias = [l.strip() for l in reales]
     pedidas = [l.strip() for l in buscado.split('\n') if l.strip()]
     if not pedidas:
@@ -97,11 +115,10 @@ def replace_block(ruta, contenido_old, contenido_new):
             print(f"{translator.get('io_err_replace_no_exist')} {ruta_limpia}")
             return False
         
-        contenido_original, salto = leer_con_saltos(ruta_limpia)
-        contenido_old = contenido_old.replace('\r\n', '\n')
-        contenido_new = contenido_new.replace('\r\n', '\n')
+        contenido_original = leer_crudo(ruta_limpia)
+        contenido_modificado = reemplazar_texto(contenido_original, contenido_old, contenido_new)
         
-        if contenido_old not in contenido_original:
+        if contenido_modificado is None:
             print(f"{translator.get('io_warn_old_not_found')} {ruta_limpia}.")
             parecido = fragmento_parecido(contenido_original, contenido_old)
             if parecido:
@@ -110,10 +127,9 @@ def replace_block(ruta, contenido_old, contenido_new):
                 print(translator.get('io_diag_nada'))
             return False
         
-        contenido_modificado = contenido_original.replace(contenido_old, contenido_new, 1)
-        
-        with open(ruta_limpia, 'w', encoding='utf-8', newline=salto) as f:
-            f.write(contenido_modificado)
+        datos = contenido_modificado.encode('utf-8')
+        with open(ruta_limpia, 'wb') as f:
+            f.write(datos)
         return True
     except Exception as e:
         print(f"{translator.get('io_err_replace')} {e}")
@@ -232,8 +248,8 @@ def export_all(ruta_base="."):
     
     return "\n\n".join(resultado) if resultado else translator.get('io_warn_proj_empty')
 
-def run_git_commit(mensaje, silencioso=False):
-    """Ejecuta git add . y git commit -m 'mensaje'."""
+def run_git_commit(mensaje, silencioso=False, cwd=None):
+    """Ejecuta git add . y git commit -m 'mensaje' en 'cwd' (si no, en la carpeta actual)."""
     from chispita_core.i18n import translator
     if not mensaje: mensaje = "Auto-commit Chispita"
     
@@ -243,11 +259,11 @@ def run_git_commit(mensaje, silencioso=False):
         
     if not silencioso: print(translator.get('io_git_verify'))
     try:
-        if not os.path.exists(".git"):
+        if not os.path.exists(os.path.join(cwd or ".", ".git")):
             if not silencioso: print(translator.get('io_git_init'))
-            correr(["git", "init"], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            correr(["git", "init"], cwd=cwd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             
-        correr(["git", "add", "."], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        correr(["git", "add", "."], cwd=cwd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except Exception as e:
         if not silencioso: print(f"{translator.get('io_git_fail_init')} {e}")
         return
@@ -257,7 +273,7 @@ def run_git_commit(mensaje, silencioso=False):
         env = os.environ.copy()
         env["PYTHONIOENCODING"] = "utf-8"
         
-        correr(["git", "commit", "-m", mensaje], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        correr(["git", "commit", "-m", mensaje], cwd=cwd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
         if not silencioso: print(translator.get('io_git_commit_ok'))
     except subprocess.CalledProcessError as e:
         err = e.stderr.decode('utf-8', errors='replace') if e.stderr else ""

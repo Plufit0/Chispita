@@ -16,7 +16,8 @@ from chispita_core.i18n import translator
 tk = pytest.importorskip('tkinter')
 
 OPCIONES = ['menu_copy_guide_short', 'menu_copy_guide', 'menu_connect_claude',
-            'menu_overview', 'menu_map', 'menu_search', 'menu_tree_full', 'menu_export_folder', 'menu_export_all',
+            'menu_overview', 'menu_map', 'menu_search', 'menu_tree_full', 'menu_tree_folders',
+            'menu_export_folder', 'menu_export_all',
             'menu_sizes', 'menu_inventory', 'menu_duplicates',
             'menu_git_commit', 'menu_git_history', 'menu_git_main']
 
@@ -229,12 +230,16 @@ def test_el_cierre_lleva_tilde_solo_si_salio_todo_bien(abrir, problema):
     assert ('nodo:bien' in cierre) is not problema
 
 
-def test_un_error_de_verdad_deja_el_cierre_sin_tilde(abrir, tmp_path):
+@pytest.mark.parametrize('comando', ['---TRASH:./noexiste---', '---BATCH_MOVE:./sub---\na.txt'])
+def test_un_problema_de_verdad_deja_el_cierre_sin_tilde(abrir, tmp_path, comando):
+    """Lo que no se movió porque ya había otro con ese nombre también es un problema: antes decía 'Terminó bien'."""
     from test_identidad_e_idiomas import _ejecutar
     app = abrir()
-    (tmp_path / 'p').mkdir()
+    (tmp_path / 'p' / 'sub').mkdir(parents=True)
+    for archivo in ('a.txt', 'sub/a.txt'):
+        (tmp_path / 'p' / archivo).write_text('x')
     app.project_path.set(str(tmp_path / 'p'))
-    _ejecutar(app, app.root, '---TRASH:./noexiste---')
+    _ejecutar(app, app.root, comando)
     app.root.update()
     t = app.output_text
     donde = t.search(translator.get('cli_done').strip(), '1.0')

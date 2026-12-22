@@ -128,6 +128,8 @@ def responder(msg):
     ident, metodo, params = msg.get('id'), msg.get('method'), msg.get('params') or {}
     if 'id' not in msg or metodo is None:
         return None      # notificación, o respuesta a algo que no pedimos
+    if not isinstance(params, dict):
+        return _error(ident, -32602, 'Invalid params')
     if metodo == 'initialize':
         pedido = params.get('protocolVersion')
         resultado = {
@@ -163,12 +165,13 @@ def main():
             continue
         try:
             msg = json.loads(linea.decode('utf-8'))
-        except ValueError:
+        except (ValueError, RecursionError):
             resp = _error(None, -32700, 'Parse error')
         else:
             resp = responder(msg)
         if resp is not None:
-            _SALIDA.write(json.dumps(resp, ensure_ascii=False).encode('utf-8') + b'\n')
+            # Un nombre de archivo con letras rotas no tiene que voltear el servidor.
+            _SALIDA.write(json.dumps(resp, ensure_ascii=False).encode('utf-8', 'backslashreplace') + b'\n')
             _SALIDA.flush()
 
 
