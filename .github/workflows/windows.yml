@@ -1,0 +1,105 @@
+name: Windows
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: '0'
+
+jobs:
+  pruebas:
+    name: Pruebas, consola y servidor
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt pytest pillow
+      - name: Pruebas
+        run: python -m pytest pruebas -q --durations=10 --ignore=pruebas/test_windows.py
+      - name: Línea de comandos
+        shell: bash
+        run: |
+          set -ex
+          mkdir -p "$RUNNER_TEMP/con espacios"
+          python chis.py resumen .
+          python chis.py arbol . --profundidad 1
+          python chis.py mapa chispita_core/repos.py | head -20
+          python chis.py buscar "def bajar" . --solo "*.py"
+          python chis.py leer README.md:1-5
+          python chis.py pesos .
+          python chis.py duplicados . --min 1KB
+          python chis.py inventario docs --top 3
+          printf -- '---CREAR:./ñ.txt---\nhola\n<<<%s>>>\n' END > "$RUNNER_TEMP/t.txt"
+          python chis.py aplicar "$RUNNER_TEMP/t.txt" --carpeta "$RUNNER_TEMP/con espacios" --simular
+          test ! -e "$RUNNER_TEMP/con espacios/ñ.txt"
+          python chis.py aplicar "$RUNNER_TEMP/t.txt" --carpeta "$RUNNER_TEMP/con espacios"
+          test "$(cat "$RUNNER_TEMP/con espacios/ñ.txt")" = hola
+          python chis.py bajar "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/con espacios/por_git" --metodo git
+          python chis.py bajar "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/con espacios/por_zip" --metodo zip
+          test -f "$RUNNER_TEMP/con espacios/por_git/gui.py" -a -f "$RUNNER_TEMP/con espacios/por_zip/gui.py"
+      - run: python -m pip install -q "mcp>=2"
+      - name: Servidor para Claude, con el cliente oficial
+        shell: python
+        run: |
+          import asyncio, os, sys
+          from mcp import ClientSession, StdioServerParameters
+          from mcp.client.stdio import stdio_client
+
+          async def probar():
+              servidor = StdioServerParameters(command=sys.executable, args=[os.path.abspath('chispita_mcp.py')])
+              async with stdio_client(servidor) as canales, ClientSession(*canales) as claude:
+                  await claude.initialize()
+                  print([h.name for h in (await claude.list_tools()).tools])
+                  for nombre, datos in (('resumen', {'ruta': '.'}), ('mapa', {'ruta': 'chis.py'}),
+                                        ('aplicar', {'carpeta': '.', 'simular': True,
+                                                     'supertexto': '---CREAR:./ñ.txt---\nx\n<<<' + 'END>>>\n'})):
+                      r = await claude.call_tool(nombre, datos)
+                      print(ascii(r.content[0].text[:300]))
+                      assert not r.is_error
+              assert not os.path.exists('ñ.txt')
+          asyncio.run(probar())
+
+  ventana:
+    name: Ventana al ${{ matrix.escala }}%
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        escala: [100, 150]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt pytest pillow
+      - name: Pantalla
+        run: python tools/pantalla_windows.py 1920 1200 ${{ matrix.escala }}
+      - name: Arranque, mouse y teclado
+        run: python -m pytest pruebas/test_windows.py -q -rA --durations=5
+        env:
+          CHISPITA_CAPTURAS: capturas
+      - name: Capturas
+        if: always()
+        run: python tools/capturas.py capturas
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capturas-${{ matrix.escala }}
+          path: capturas
+          retention-days: 7

@@ -21,13 +21,25 @@ MODIFICADORES_CONOCIDOS = {
     'hash_algo', 'hash_sample',
     # Seguridad
     'dry_run', 'max_affected', 'confirm',
-    # Renombrado
+    # Renombrado y búsqueda
     'pattern', 'template',
+    # Bajo consumo de tokens (v2.2)
+    'base', 'context', 'max_per_file', 'ignore_case',
+    # Bajar repositorios (v2.2)
+    'dest', 'branch', 'method',
 }
 
 # Comandos cuyo cuerpo es CONTENIDO LITERAL de archivo: no se parsean
 # modificadores dentro de ellos (romperían el contenido).
 COMANDOS_CON_CONTENIDO = {'CREAR', 'REPLACE_BLOCK'}
+
+# Un comando de estos que quedó sin <<<END>>> se informa: la respuesta de la IA vino cortada.
+COMANDOS_CONOCIDOS = COMANDOS_CON_CONTENIDO | {
+    'ELIMINAR', 'CONFIG', 'BATCH_MOVE', 'BATCH_RENAME', 'TRASH', 'DOWNLOAD_REPO', 'GIT_COMMIT',
+    'EXPORT_ALL', 'EXPORT_FOLDER', 'EXPORT_FILE', 'EXPORT_TREE', 'EXPORT_TREE_FOLDERS',
+    'EXPORT_INVENTORY', 'EXPORT_SIZES', 'EXPORT_DUPLICATES', 'EXPORT_MAP', 'EXPORT_SEARCH',
+    'EXPORT_OVERVIEW',
+}
 
 
 def _limpiar_saltos_finales(raw):
@@ -44,7 +56,7 @@ def separar_modificadores(cuerpo):
     Separa el cuerpo de un comando declarativo en:
       - modificadores: dict {clave: valor} (solo claves en la whitelist)
       - lineas: lista de líneas que NO son modificadores (ej. rutas en BATCH_MOVE)
-    Ignora líneas vacías al armar 'lineas'.
+    Ignora líneas vacías al armar 'lineas'. 'Dry-Run' vale igual que 'dry_run'.
     """
     modificadores = {}
     lineas = []
@@ -52,9 +64,10 @@ def separar_modificadores(cuerpo):
         stripped = linea.strip()
         if not stripped:
             continue
-        m = re.match(r'^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*(.*)$', stripped)
-        if m and m.group(1) in MODIFICADORES_CONOCIDOS:
-            modificadores[m.group(1)] = m.group(2).strip()
+        m = re.match(r'^([a-zA-Z_][a-zA-Z0-9_-]*)\s*:\s*(.*)$', stripped)
+        clave = m.group(1).lower().replace('-', '_') if m else None
+        if clave in MODIFICADORES_CONOCIDOS:
+            modificadores[clave] = m.group(2).strip()
         else:
             lineas.append(stripped)
     return modificadores, lineas
@@ -62,7 +75,8 @@ def separar_modificadores(cuerpo):
 
 def parsear_supertexto(contenido_texto):
     """
-    Parsea el supertexto y retorna una lista de comandos estructurados.
+    Parsea el supertexto y retorna una lista de comandos estructurados. Los que
+    llegaron cortados o mal armados traen 'error' (clave de i18n) y no se ejecutan.
 
     v2.0:
     - Soporta líneas secundarias "key: value" (modificadores) en comandos
@@ -84,7 +98,9 @@ def parsear_supertexto(contenido_texto):
     matches = re.finditer(patron_comando, contenido_texto, re.MULTILINE | re.DOTALL)
 
     comandos = []
+    fin = 0
     for match in matches:
+        fin = match.end()
         comando = match.group(1)
         ruta = match.group(2).strip() if match.group(2) else None
         raw_content = match.group(3) if match.group(3) else ""
@@ -113,7 +129,7 @@ def parsear_supertexto(contenido_texto):
                     'lineas': [],
                 })
             else:
-                print(f"[WARN] REPLACE_BLOCK mal formado en {ruta}. Faltan etiquetas OLD/NEW.")
+                comandos.append({'comando': comando, 'ruta': ruta, 'error': 'cli_mal_armado'})
 
         elif comando == 'CREAR':
             comandos.append({
@@ -135,4 +151,9 @@ def parsear_supertexto(contenido_texto):
                 'lineas': lineas,
             })
 
+    cortado = re.search(r'^---(' + '|'.join(sorted(COMANDOS_CONOCIDOS)) + r')(?::(.+?))?---\s*$',
+                        contenido_texto[fin:], re.MULTILINE)
+    if cortado:
+        comandos.append({'comando': cortado.group(1), 'ruta': (cortado.group(2) or '').strip() or None,
+                         'error': 'cli_cortado'})
     return comandos

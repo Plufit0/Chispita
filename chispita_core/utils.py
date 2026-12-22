@@ -1,3 +1,53 @@
+import os
+import shutil
+import stat
+import subprocess
+import sys
+
+# En Windows, evita que parpadee una consola negra por cada comando de git.
+SIN_VENTANA = {'creationflags': 0x08000000} if os.name == 'nt' else {}
+
+
+def correr(args, **kw):
+    """
+    subprocess.run sin ventana y SIN heredar la entrada estándar: cuando Chispita
+    corre como servidor MCP, esa entrada es el canal de mensajes y un proceso hijo
+    que la herede puede colgarlo.
+    """
+    kw.setdefault('stdin', subprocess.DEVNULL)
+    return subprocess.run(args, **SIN_VENTANA, **kw)
+
+
+def pide_simulacro(valor):
+    """
+    'dry_run: valor'. Solo un "no" claro ejecuta en serio: ante un valor que no se
+    entiende ("verdadero", "true # probar") se simula, que es lo que no rompe nada.
+    """
+    return valor is not None and str(valor).strip().lower() not in ('false', 'falso', '0', 'no', 'off')
+
+
+def es_intocable(ruta):
+    """
+    Carpetas que ningún comando puede borrar: la del proyecto (donde se está
+    parado), cualquiera que la contenga, la personal y la raíz de un disco.
+    """
+    ruta = os.path.normcase(os.path.realpath(ruta))
+    if os.path.dirname(ruta) == ruta or ruta == os.path.normcase(os.path.realpath(os.path.expanduser('~'))):
+        return True
+    aca = os.path.normcase(os.path.realpath(os.getcwd()))
+    return aca == ruta or aca.startswith(ruta + os.sep)
+
+
+def borrar_carpeta(ruta):
+    """rmtree que también puede con archivos de solo lectura (los de .git, en Windows)."""
+    def destrabar(funcion, trabado, _error):
+        if funcion not in (os.unlink, os.rmdir):
+            raise
+        os.chmod(trabado, stat.S_IWRITE)
+        funcion(trabado)
+    shutil.rmtree(ruta, **{'onexc' if sys.version_info >= (3, 12) else 'onerror': destrabar})
+
+
 def unescape_special_sequences(text):
     """Remueve el escape de secuencias especiales para que sean procesables."""
     if text is None:

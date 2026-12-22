@@ -28,6 +28,7 @@ import hashlib
 import shutil
 from datetime import datetime
 from chispita_core.i18n import translator
+from chispita_core.utils import es_intocable, pide_simulacro
 
 
 def _t(clave, **kw):
@@ -90,6 +91,28 @@ def human_size(n):
         n /= 1024
 
 
+def corto(n):
+    """Tamaño sin espacio, para salidas compactas: 1536 -> '1.5K'."""
+    n = float(n)
+    for unidad in ['B', 'K', 'M', 'G', 'T']:
+        if n < 1024 or unidad == 'T':
+            return f"{int(n)}B" if unidad == 'B' else f"{n:.1f}".rstrip('0').rstrip('.') + unidad
+        n /= 1024
+
+
+def _relativa(ruta, raiz):
+    """Ruta relativa a 'raiz' con '/', para no repetir la raíz en cada línea."""
+    ruta, raiz = ruta.replace('\\', '/'), raiz.replace('\\', '/').rstrip('/')
+    if ruta == raiz:
+        return './'
+    return ruta[len(raiz) + 1:] if ruta.startswith(raiz + '/') else ruta
+
+
+def _resolver(ruta, base):
+    """Ruta absoluta; si es relativa y hay 'base:', se toma desde esa base."""
+    return os.path.abspath(os.path.join(base, ruta) if base else ruta)
+
+
 def _bool_mod(mods, clave, default=False):
     v = str(mods.get(clave, '')).strip().lower()
     if v in ('true', '1', 'yes', 'si', 'sí'):
@@ -110,6 +133,36 @@ def _lista_mod(mods, clave):
 # ==========================================================================
 #  RECORRIDO CON FILTROS
 # ==========================================================================
+def _medida(mods, clave, convertir):
+    """Un filtro que no se entiende frena todo: ignorarlo hacía entrar también lo que había que dejar afuera."""
+    valor = mods.get(clave)
+    medida = convertir(valor)
+    if medida is None and valor is not None:
+        raise ValueError(_t('ops_filtro_malo', que=clave, valor=valor))
+    return medida
+
+
+def _numero(mods, clave, defecto=None):
+    valor = mods.get(clave)
+    if valor in (None, ''):
+        return defecto
+    return _medida(mods, clave, lambda v: int(v) if re.fullmatch(r'\s*\d+\s*', str(v)) else None)
+
+
+def revisar_pedido(mods, lineas=()):
+    """
+    Antes de mover o borrar: frena si hay un modificador que no existe o que vino
+    vacío ('older_then: 6m', 'only:'). Pasarlo por alto haría más de lo pedido.
+    """
+    for clave in ('only', 'exclude', 'depth'):
+        if clave in mods and not mods[clave].strip():
+            raise ValueError(_t('ops_filtro_malo', que=clave, valor=''))
+    for linea in lineas:
+        m = re.match(r'([A-Za-z_][\w-]+)\s*:(\s|$)', linea)
+        if m and '->' not in linea and not os.path.lexists(linea):
+            raise ValueError(_t('ops_mod_desconocido', que=m.group(1)))
+
+
 def _coincide_alguno(nombre, patrones):
     return any(fnmatch.fnmatch(nombre, p) or nombre == p for p in patrones)
 
@@ -131,13 +184,12 @@ def iter_files(base, mods):
     only = _lista_mod(mods, 'only')
     include_hidden = _bool_mod(mods, 'include_hidden', False)
     follow = _bool_mod(mods, 'follow_junctions', False)
-    depth = mods.get('depth')
-    depth = int(depth) if depth not in (None, '') else None
-    min_size = parse_size(mods.get('min_size'))
-    max_size = parse_size(mods.get('max_size'))
+    depth = _numero(mods, 'depth')
+    min_size = _medida(mods, 'min_size', parse_size)
+    max_size = _medida(mods, 'max_size', parse_size)
     campo_fecha = (mods.get('by') or 'mtime').strip().lower()
-    older = parse_age(mods.get('older_than'))
-    newer = parse_age(mods.get('newer_than'))
+    older = _medida(mods, 'older_than', parse_age)
+    newer = _medida(mods, 'newer_than', parse_age)
     ahora = time.time()
 
     base = os.path.abspath(base)
@@ -270,12 +322,10 @@ def export_inventory(ruta_base, mods):
         key_time=lambda f: f['mtime'],
         key_name=lambda f: f['path'].lower(),
     )
-    top = mods.get('top')
-    if top not in (None, ''):
-        filas = filas[:int(top)]
+    filas = filas[:_numero(mods, 'top')]
 
     formato = (mods.get('format') or 'text').strip().lower()
-    contenido = _render_inventory(filas, formato, campo_fecha, con_hash)
+    contenido = _render_inventory(filas, formato, campo_fecha, con_hash, ruta)
     contenido = _quizas_output_to(contenido, mods, ruta, prefijo='inventario')
 
     return {'ok': True, 'contenido': contenido, 'results': filas,
@@ -302,6 +352,8 @@ def _inventory_group_extension(filas, mods):
     elif formato == 'json':
         import json
         contenido = json.dumps(items, ensure_ascii=False, indent=2)
+    elif formato == 'compact':
+        contenido = "\n".join(f"{i['ext']} {i['count']} {corto(i['size'])}" for i in items)
     else:
         abbr = _t('ops_files_abbr')
         lineas = [_t('ops_inv_ext_title')]
@@ -312,7 +364,14 @@ def _inventory_group_extension(filas, mods):
             'affected': len(items), 'blocked': False}
 
 
-def _render_inventory(filas, formato, campo_fecha, con_hash):
+def _render_inventory(filas, formato, campo_fecha, con_hash, raiz):
+    if formato == 'compact':
+        fecha = 'atime' if campo_fecha == 'atime' else 'mtime'
+        lineas = [f"{raiz.replace(chr(92), '/')}  " + _t('ops_inv_compact', n=len(filas))]
+        for f in filas:
+            extra = f" {f['hash']}" if con_hash and f.get('hash') else ""
+            lineas.append(f"{corto(f['size'])} {f[fecha]} {_relativa(f['path'], raiz)}{extra}")
+        return "\n".join(lineas)
     if formato == 'csv':
         return _csv_de(filas)
     if formato == 'json':
@@ -367,8 +426,10 @@ def _quizas_output_to(contenido, mods, ruta, prefijo='export'):
         return contenido
     exports_dir = os.path.join(os.getcwd(), 'exports')
     try:
+        ruta_salida = os.path.abspath(os.path.join(exports_dir, destino))
+        if not ruta_salida.startswith(exports_dir + os.sep):
+            raise ValueError(_t('ops_output_afuera'))
         os.makedirs(exports_dir, exist_ok=True)
-        ruta_salida = os.path.join(exports_dir, destino)
         with open(ruta_salida, 'w', encoding='utf-8', newline='') as f:
             f.write(contenido)
         return _t('ops_output_ok', destino=destino, n=len(contenido))
@@ -385,8 +446,7 @@ def export_sizes(ruta_base, mods):
         return {'ok': False, 'contenido': _t('ops_err_no_exist', cmd='SIZES', ruta=ruta),
                 'results': [], 'affected': 0, 'blocked': False}
 
-    depth = mods.get('depth')
-    depth = int(depth) if depth not in (None, '') else 1
+    depth = _numero(mods, 'depth', 1)
     base_depth = ruta.rstrip(os.sep).count(os.sep)
 
     # Peso total por cada archivo, atribuido a su carpeta de nivel <= depth.
@@ -409,9 +469,7 @@ def export_sizes(ruta_base, mods):
                      key_size=lambda x: x['bytes'],
                      key_time=lambda x: x['files'],
                      key_name=lambda x: x['folder'].lower())
-    top = mods.get('top')
-    if top not in (None, ''):
-        items = items[:int(top)]
+    items = items[:_numero(mods, 'top')]
 
     formato = (mods.get('format') or 'text').strip().lower()
     if formato == 'csv':
@@ -420,6 +478,10 @@ def export_sizes(ruta_base, mods):
     elif formato == 'json':
         import json
         contenido = json.dumps(items, ensure_ascii=False, indent=2)
+    elif formato == 'compact':
+        contenido = "\n".join(
+            [f"{ruta.replace(chr(92), '/')}  " + _t('ops_sizes_compact')]
+            + [f"{corto(i['bytes'])} {i['files']} {_relativa(i['folder'], ruta)}" for i in items])
     else:
         abbr = _t('ops_files_abbr')
         lineas = [_t('ops_sizes_title', d=depth)]
@@ -497,6 +559,12 @@ def export_duplicates(ruta_base, mods):
                 filas.append({'group': r['key'], 'copies': r['copies'],
                               'bytes': r['size'], 'file': a})
         contenido = _csv_de(filas) if filas else _t('ops_dups_none2')
+    elif formato == 'compact':
+        lin = [f"{ruta.replace(chr(92), '/')}  " + (_t('ops_dups_compact', g=len(results),
+               s=corto(total_recuperable)) if results else _t('ops_dups_none2'))]
+        for r in results:
+            lin.append(f"{corto(r['size'])}: " + ' = '.join(_relativa(a, ruta) for a in r['files']))
+        contenido = "\n".join(lin)
     else:
         contenido = "\n".join(lineas)
     contenido = _quizas_output_to(contenido, mods, ruta, prefijo='duplicados')
@@ -509,10 +577,7 @@ def export_duplicates(ruta_base, mods):
 # ==========================================================================
 def _chequear_tope(cantidad, mods, config):
     """Devuelve (permitido, mensaje). Aplica max_affected + confirm."""
-    tope = mods.get('max_affected', config.get('max_affected'))
-    if tope in (None, ''):
-        tope = MAX_AFFECTED_DEFAULT
-    tope = int(tope)
+    tope = _numero(mods if 'max_affected' in mods else config, 'max_affected', MAX_AFFECTED_DEFAULT)
     confirm = _bool_mod(mods, 'confirm', False) or _bool_mod(config, 'confirm', False)
     if cantidad > tope and not confirm:
         return False, _t('ops_blocked', n=cantidad, t=tope)
@@ -520,7 +585,7 @@ def _chequear_tope(cantidad, mods, config):
 
 
 def _es_dry_run(mods, config):
-    return _bool_mod(mods, 'dry_run', False) or _bool_mod(config, 'dry_run', False)
+    return pide_simulacro(mods.get('dry_run')) or pide_simulacro(config.get('dry_run'))
 
 
 # ==========================================================================
@@ -531,19 +596,28 @@ def batch_move(ruta_destino, lineas, mods, config):
     Dos formas:
       A) ruta_destino = carpeta; 'lineas' = rutas origen (se mueven ahí dentro).
       B) ruta_destino = None; 'lineas' = 'origen -> destino'.
+         Si el destino termina en '/', es una carpeta y se conserva el nombre.
+    Con 'base: C:/Users/x/Downloads' las rutas pueden escribirse relativas a
+    esa carpeta: con muchas líneas ahorra casi la mitad de los tokens.
     """
-    pares = []  # (origen, destino)
+    base = mods.get('base')
+    pares = []  # (origen, destino); sin destino = renglón que no se entiende
     if ruta_destino:
-        destino_dir = os.path.abspath(ruta_destino)
+        destino_dir = _resolver(ruta_destino, base)
         for origen in lineas:
-            o = os.path.abspath(origen)
+            o = _resolver(origen, base)
             pares.append((o, os.path.join(destino_dir, os.path.basename(o))))
     else:
         for l in lineas:
             if '->' not in l:
+                pares.append((l, None))
                 continue
             o, d = l.split('->', 1)
-            pares.append((os.path.abspath(o.strip()), os.path.abspath(d.strip())))
+            o, d = _resolver(o.strip(), base), d.strip()
+            # Destino terminado en '/': es una carpeta, se conserva el nombre.
+            es_carpeta = d.endswith(('/', '\\'))
+            d = _resolver(d, base)
+            pares.append((o, os.path.join(d, os.path.basename(o)) if es_carpeta else d))
 
     permitido, msg = _chequear_tope(len(pares), mods, config)
     if not permitido:
@@ -554,12 +628,17 @@ def batch_move(ruta_destino, lineas, mods, config):
     results = []
     lineas_out = [_t('ops_move_title', dry=dry_tag, n=len(pares))]
     exitos = 0
+    simulado = {} if dry else None
     for origen, dest in pares:
-        estado, detalle = _mover_uno(origen, dest, dry)
+        if dest is None:
+            estado, detalle, dest = 'error', _t('ops_d_sin_flecha'), '?'
+        else:
+            estado, detalle = _mover_uno(origen, dest, simulado)
         if estado == 'ok':
             exitos += 1
         results.append({'cmd': 'BATCH_MOVE', 'source': origen.replace('\\', '/'),
-                        'dest': dest.replace('\\', '/'), 'status': estado, 'detail': detalle})
+                        'dest': dest.replace('\\', '/'), 'status': estado, 'detail': detalle,
+                        **({'dry_run': True} if dry else {})})
         lineas_out.append(f"  [{estado.upper()}] {origen.replace(chr(92), '/')} -> "
                           f"{dest.replace(chr(92), '/')}" + (f"  ({detalle})" if detalle else ""))
 
@@ -571,12 +650,23 @@ def batch_move(ruta_destino, lineas, mods, config):
             'affected': exitos, 'blocked': False}
 
 
-def _mover_uno(origen, dest, dry):
-    if not os.path.exists(origen):
+def _mover_uno(origen, dest, simulado):
+    """
+    Nunca pisa. En el simulacro, 'simulado' anota {ruta: existe} para que dos
+    archivos al mismo destino se informen igual que al mover de verdad.
+    """
+    def existe(ruta):
+        return (simulado or {}).get(os.path.normcase(ruta), os.path.lexists(ruta))
+
+    if not existe(origen):
         return 'error', _t('ops_d_src_missing')
-    if os.path.exists(dest):
+    # En Windows 'Foto.jpg' y 'foto.jpg' son el mismo archivo: cambiar solo eso no pisa nada.
+    solo_mayusculas = origen != dest and os.path.normcase(origen) == os.path.normcase(dest)
+    if existe(dest) and not solo_mayusculas:
         return 'skip', _t('ops_d_dest_exists')
-    if dry:
+    if simulado is not None:
+        simulado[os.path.normcase(origen)] = False
+        simulado[os.path.normcase(dest)] = True
         return 'ok', _t('ops_d_sim')
     try:
         os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -623,12 +713,14 @@ def batch_rename(ruta_base, mods, config):
     results = []
     lineas_out = [_t('ops_rename_title', dry=dry_tag, n=len(candidatos))]
     exitos = 0
+    simulado = {} if dry else None
     for origen, dest in candidatos:
-        estado, detalle = _mover_uno(origen, dest, dry)
+        estado, detalle = _mover_uno(origen, dest, simulado)
         if estado == 'ok':
             exitos += 1
         results.append({'cmd': 'BATCH_RENAME', 'source': origen.replace('\\', '/'),
-                        'dest': dest.replace('\\', '/'), 'status': estado, 'detail': detalle})
+                        'dest': dest.replace('\\', '/'), 'status': estado, 'detail': detalle,
+                        **({'dry_run': True} if dry else {})})
         lineas_out.append(f"  [{estado.upper()}] {os.path.basename(origen)} -> "
                           f"{os.path.basename(dest)}" + (f"  ({detalle})" if detalle else ""))
     if not candidatos:
@@ -648,18 +740,18 @@ def trash(ruta, lineas, mods, config):
     Formas admitidas:
       - ruta = archivo/carpeta puntual.
       - ruta = carpeta + filtros (only/older_than/etc.) -> borra lo que coincide.
-      - 'lineas' = varias rutas puntuales.
+      - 'lineas' = varias rutas puntuales (relativas a 'base:' si se indica).
     """
     objetivos = []
     tiene_filtros = any(k in mods for k in ('only', 'exclude', 'min_size', 'max_size',
                                             'older_than', 'newer_than', 'depth'))
     if ruta:
-        ruta_abs = os.path.abspath(ruta)
+        ruta_abs = _resolver(ruta, mods.get('base'))
         if os.path.isdir(ruta_abs) and tiene_filtros:
             objetivos = [a for a, _ in iter_files(ruta_abs, mods)]
         else:
             objetivos = [ruta_abs]
-    objetivos += [os.path.abspath(l) for l in lineas]
+    objetivos += [_resolver(l, mods.get('base')) for l in lineas]
 
     permitido, msg = _chequear_tope(len(objetivos), mods, config)
     if not permitido:
@@ -677,7 +769,7 @@ def trash(ruta, lineas, mods, config):
         if estado == 'ok':
             exitos += 1
         results.append({'cmd': 'TRASH', 'path': obj.replace('\\', '/'),
-                        'status': estado, 'detail': detalle})
+                        'status': estado, 'detail': detalle, **({'dry_run': True} if dry else {})})
         lineas_out.append(f"  [{estado.upper()}] {obj.replace(chr(92), '/')}"
                           + (f"  ({detalle})" if detalle else ""))
     if not objetivos:
@@ -692,8 +784,10 @@ def trash(ruta, lineas, mods, config):
 
 
 def _trash_uno(obj, dry):
-    if not os.path.exists(obj):
+    if not os.path.lexists(obj):
         return 'error', _t('ops_d_missing')
+    if es_intocable(obj):
+        return 'error', _t('ops_d_intocable')
     if dry:
         return 'ok', _t('ops_d_sim')
     if not _HAY_SEND2TRASH:
