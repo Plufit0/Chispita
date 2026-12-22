@@ -84,6 +84,9 @@ jobs:
       - name: Capturas
         if: always()
         run: python tools/capturas.py capturas
+      - name: Mostrar capturas (temporal)
+        if: always()
+        run: python tools/ver.py capturas
       - uses: actions/upload-artifact@v4
         if: always()
         with:

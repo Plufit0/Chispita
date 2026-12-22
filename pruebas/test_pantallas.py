@@ -35,8 +35,10 @@ def abrir(tmp_path, monkeypatch):
             (tmp_path / 'gui_config.json').write_text(json.dumps(dict(config)))
         try:
             raiz = tk.Tk()
-        except tk.TclError:
-            pytest.skip('sin pantalla')
+        except tk.TclError as e:
+            if os.name == 'nt':
+                raise
+            pytest.skip(f'sin pantalla: {e}')
         raices.append(raiz)
         antes(raiz)
         app = gui.ChispitaGUI(raiz)

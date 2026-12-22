@@ -13,11 +13,11 @@ Tokens que entran a la conversación para resolver la misma tarea. Menos es mejo
 | Tarea | Claude solo, lo habitual | Claude solo, su mejor caso | Chispita 2.1 | Chispita 2.2 |
 |---|---:|---:|---:|---:|
 | Primer vistazo a un proyecto Python (179 archivos) | 3.238 | – | – | **449** |
-| Primer vistazo a un juego de Godot (117 archivos) | 5.768 | – | – | **443** |
+| Primer vistazo a un juego de Godot (117 archivos) | 5.788 | – | – | **481** |
 | Lista de archivos (proyecto Python) | 4.139 | 1.133 | 2.545 | **932** |
 | Qué funciones, clases y nodos hay (juego de Godot) | 22.798 | 12.578 | 75.323 | **1.811** |
 | Lo mismo, en el proyecto Python | 88.151 | 34.876 | 356.244 | **22.486** |
-| Entender una escena de Godot de 1.722 líneas | 25.844 | – | – | **524** |
+| Entender una escena de Godot de 1.722 líneas | 25.844 | – | – | **527** |
 | Buscar un nombre en todo el proyecto Python | 1.594 | 851 | – | **835** |
 | Encontrar archivos repetidos (4.104 archivos) | 2.209 | – | 2.153 | **1.276** |
 | Mover 100 archivos (tokens que la IA **escribe**) | 4.659 | – | 5.218 | **2.780** |
@@ -53,7 +53,7 @@ Tokens que entran a la conversación para resolver la misma tarea. Menos es mejo
 |---|---|
 | Exportar todo es carísimo y casi nunca hace falta | `EXPORT_OVERVIEW`, `EXPORT_MAP`, `EXPORT_SEARCH`, y pedir solo unas líneas (`archivo:10-40`) |
 | El árbol dibujado costaba el doble que un listado común | `EXPORT_TREE` sale compacto y saltea lo que el proyecto ignora |
-| La guía que se pega en cada chat pesa 4.172 tokens | Guía corta de 898 |
+| La guía que se pega en cada chat pesa 4.173 tokens | Guía corta de 898 |
 | Al ordenar la PC, la IA escribe rutas larguísimas, y escribir cuesta 5 veces más que leer | Rutas relativas con `base:` |
 | Si un reemplazo no coincidía, había que volver a mandar el archivo entero | Ahora muestra las líneas que hay de verdad en ese lugar |
 
@@ -65,6 +65,7 @@ Las 8 herramientas del servidor ocupan hasta 1.123 tokens por sesión. Se recupe
 
 - **Los tokens son aproximados.** No había acceso al contador oficial, así que se usó el tokenizer viejo que publicó Anthropic. Los modelos actuales pueden dar números más altos; las proporciones entre columnas deberían mantenerse.
 - **Es la misma tarea, no siempre la misma información.** El mapa omite los tipos de los parámetros en Python, y el resumen muestra solo el comienzo del README.
+- **Se midió dos veces, en sesiones distintas y con los mismos proyectos**: todos los números de la tabla se repitieron (cambiaron tres, en menos de 40 tokens).
 - **No se midió una sesión completa de trabajo**, solo cada tarea por separado. Tampoco los subagentes de Claude.
 - El formato de las herramientas de Claude se copió de una sesión real (diciembre de 2026) y puede cambiar.
 

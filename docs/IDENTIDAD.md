@@ -1,62 +1,71 @@
 # Identidad compartida
 
-Chispita y su herramienta hermana, Mudanza, se ven como programas de la misma familia. El código de esa familia es `identidad.py`: un solo archivo, sin dependencias, que se copia igual a las dos. Solo cambian el acento y la marca.
+Chispita y su herramienta hermana, Mudanza, se ven como programas de la misma familia. La familia son dos archivos sin dependencias que se copian iguales a las dos: `identidad.py` (colores, letra, estilos y piezas de ventana) e `iconos.py` (íconos y marcas). Solo cambian el acento y la marca.
 
-![Íconos](capturas/iconos.png)
+![La marca y los íconos de Chispita](capturas/iconos.png)
+
+## La idea
+
+Las dos llevan algo de un lado a otro y lo muestran igual.
+
+- **El traslado, arriba:** "De la IA" a la izquierda, "A tu proyecto" a la derecha y en el medio un círculo que dice para qué lado va la cosa y cómo salió.
+- **El hilo, abajo:** una línea fina con un nodo por cada cosa hecha, que se va marcando.
 
 ## Reglas
 
 1. Se lee antes de ser lindo: 4,5:1 de contraste como mínimo en texto y 3:1 en íconos y contornos.
-2. Un ícono, un significado. Para otra cosa se dibuja otro.
-3. Un solo botón principal por ventana.
-4. Un botón que es solo un ícono siempre explica qué hace al pasar el mouse.
-5. Nada de estilo caramelo, chispitas, confeti ni brillos, aunque se llame Chispita. Tampoco parpadeos.
+2. El acento tiene pocos usos: la marca, el botón principal, el foco, lo elegido y lo que está en marcha. Lo demás es neutro.
+3. Verde, marrón anaranjado y rojo son solo para resultados.
+4. Un solo botón principal por ventana.
+5. Un ícono, un significado. Para otra cosa se dibuja otro.
+6. Un botón que es solo un ícono siempre explica qué hace al pasar el mouse.
+7. Nada parpadea ni cambia de tamaño. "Copiar resultado" se marca con el borde quieto.
+8. Nada de brillos, chispas sueltas ni degradés.
+
+## La marca
+
+Una llama con dos renglones adentro: la chispa que empieza el fuego de una idea, y lo que escribió la IA. Está en la cabecera, en la ventana de idioma, en la ayuda y en la barra de tareas.
+
+Para un acceso directo: `python iconos.py --ico chispita chispita.ico`.
 
 ## Colores
 
 | Uso | Color |
 |---|---|
-| Fondo de la ventana y de los campos | `#16181D` |
-| Paneles y cabecera | `#20232B` |
-| Texto | `#E8EAF0` |
-| Texto secundario | `#9AA0AE` |
-| Botón secundario y su contorno | `#2A2E38`, `#454B58` |
-| Contorno de los campos | `#737B8E` |
-| Control apagado | `#808696` |
-| Terminó bien | `#4CD38A` |
-| Problema | `#FF7A7A` |
-| **Acento de Chispita** | **`#FFB547`** |
-| Acento de Mudanza | `#4FA3FF` |
-
-El acento va en la marca, la raya de la cabecera, el botón principal, el foco, lo elegido y el contorno del botón que tiene el resultado esperado. No se usa para avisos.
+| Fondo de la ventana | `#F3F4F6` |
+| Tarjetas y campos | `#FFFFFF` |
+| Texto pegado, adentro de una tarjeta | `#F7F8FA` |
+| Contorno de tarjetas y el hilo | `#DFE2E7` |
+| Contorno de campos y botones | `#CDD2D9` |
+| Texto / secundario / apagado | `#1B1E23` / `#59616D` / `#6B727D` |
+| Salida, órdenes y código | `#333942` |
+| Terminó bien / aviso / problema | `#1A7F4B` / `#B45309` / `#C62F2B` |
+| **Chispita:** marca / botón principal / líneas, íconos y foco / fondo de lo elegido | `#D56F00` / `#FFA62B` / `#9A5200` / `#FFEFDA` |
+| Mudanza: marca / botón principal, líneas y foco / fondo de lo elegido | `#3A6BDD` / `#2159C9` / `#E7EEFB` |
 
 ## Contraste medido
 
 | Par | Contraste | Mínimo |
 |---|---:|---:|
-| Texto sobre fondo / panel | 14,76 / 13,06 | 4,5 |
-| Texto secundario sobre fondo / panel | 6,78 / 5,99 | 4,5 |
-| Texto sobre botón secundario | 11,29 | 4,5 |
-| Texto oscuro sobre el botón ámbar | 10,11 | 4,5 |
-| Verde / rojo en la salida | 8,22 / 6,22 | 4,5 |
-| Ícono ámbar sobre fondo / panel | 10,11 / 8,94 | 3 |
-| Ícono elegido sobre su relleno | 5,44 | 3 |
-| Control apagado | 4,32 | 3 |
-| Contorno de campo | 3,71 | 3 |
+| Texto sobre ventana / tarjeta | 15,19 / 16,71 | 4,5 |
+| Texto secundario sobre ventana / tarjeta | 5,69 / 6,26 | 4,5 |
+| Salida / texto pegado | 11,64 / 10,95 | 4,5 |
+| Texto sobre el botón principal de Chispita | 8,77 | 4,5 |
+| Bien, aviso y problema, en el peor caso | 4,56 | 4,5 |
+| Foco contra la tarjeta | 5,86 | 3 |
+| Base de los campos | 3,63 | 3 |
+| Marca sobre ventana / barra de tareas clara / oscura | 3,13 / 3,04 / 4,74 | 3 |
 
-`python identidad.py` los vuelve a medir y falla si alguno no llega. También lo controlan las pruebas.
+`python identidad.py` los vuelve a medir todos y falla si alguno no llega. También lo controlan las pruebas.
 
-## Tipografía
+## Letra
 
-Segoe UI; si no está, Inter, Noto Sans o DejaVu Sans. Nombre del programa en 15 negrita, cuerpo en 10, aclaraciones en 9. Comandos y salida en Cascadia Mono, Consolas o DejaVu Sans Mono, en 10.
+Segoe UI; si no está, Inter, Noto Sans o DejaVu Sans. Comandos y salida en Cascadia Mono, Consolas o DejaVu Sans Mono. Titulares en 20, nombre del programa en 16, cuerpo en 14, aclaraciones y salida en 13. Son píxeles al 100%: todo se agranda con la escala de la pantalla.
 
 ## Íconos
 
-- Cuadro de 24, trazo de 2, puntas y uniones redondeadas, sin relleno.
-- **Elegido:** baldosa de esquinas de 8, rellena con 22% de acento, y contorno interior de 1 píxel.
-- La marca del programa es la única baldosa llena de acento. La de Chispita es una consola (`>_`): ejecuta órdenes escritas.
-- `python identidad.py --svg CARPETA` los exporta en SVG.
+Cuadro de 24, trazo de 2 y puntas redondeadas. Tienen hasta tres tonos: la cosa, lo que se hace con ella (en el acento) y un relleno suave. `python iconos.py --svg CARPETA` los exporta y `python iconos.py --medir` comprueba que el trazo salga parejo en cada escala.
 
-## Armado de la ventana
+## Ver todas las pantallas
 
-De arriba abajo: cabecera con marca, nombre, una frase y botones a la derecha; raya de acento; tarjetas de esquinas de 8, con margen de 16 y 12 entre ellas; salida en su tarjeta; barra de estado con ícono y frase. Todo se agranda según la escala de la pantalla.
+`python tools/capturas.py CARPETA` abre Chispita con datos inventados y guarda una captura de cada una. GitHub hace lo mismo en Windows, al 100% y al 150%, con cada cambio que se propone.

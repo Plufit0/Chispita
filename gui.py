@@ -90,6 +90,13 @@ def instalar_paquetes(paquetes):
     combinada = salida + "\n--- Plan B (--user) ---\n" + salida2
     return code2 == 0, combinada
 
+
+def _apretar(evento):
+    """Enter en un botón que no está al pie de la ventana: aprieta ese, no el principal."""
+    evento.widget.invoke()
+    return "break"
+
+
 class ChispitaGUI:
     def __init__(self, root):
         self.root = root
@@ -181,8 +188,9 @@ class ChispitaGUI:
         # Iguales: ninguno de los dos es el recomendado
         for columna, (nombre, idioma) in enumerate((("English", 'en'), ("Español", 'es'))):
             fila.columnconfigure(columna, weight=1, uniform="idiomas")
-            ttk.Button(fila, text=nombre, style="EnTarjeta.TButton", command=lambda i=idioma: elegir(i)).grid(
-                row=0, column=columna, sticky="ew", padx=(0, px(5)) if columna == 0 else (px(5), 0))
+            b = ttk.Button(fila, text=nombre, style="EnTarjeta.TButton", command=lambda i=idioma: elegir(i))
+            b.bind("<Return>", _apretar)
+            b.grid(row=0, column=columna, sticky="ew", padx=(0, px(5)) if columna == 0 else (px(5), 0))
         d.abrir()
         self.root.deiconify()
         return resultado['lang']
@@ -792,6 +800,7 @@ class ChispitaGUI:
         campo_carpeta, fila = tema.campo(paso.para, self.t('repo_dialog_folder'), carpeta)
         btn_carpeta = tema.boton(fila, "", 'carpeta', examinar, "Icono.EnTarjeta.TButton")
         tema.pista(btn_carpeta, self.t('browse_button'))
+        btn_carpeta.bind("<Return>", _apretar)
         btn_carpeta.pack(side=tk.LEFT, fill=tk.Y, padx=(px(8), 0))
 
         caja_historial = tema.interruptor(d.cuerpo, self.t('repo_dialog_history'), historial)

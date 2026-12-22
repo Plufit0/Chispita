@@ -17,7 +17,7 @@ from ctypes import wintypes
 import identidad as ident
 from chispita_core.i18n import translator
 from conftest import RAIZ
-from test_pantallas import abierto, abrir, adentro, ventanas    # noqa: F401 (abrir es una fixture)
+from test_pantallas import abierto, abrir, ventanas    # noqa: F401 (abrir es una fixture)
 
 ident.preparar_windows('Chispita.Pruebas')
 u32 = ctypes.WinDLL('user32')
@@ -216,8 +216,18 @@ def test_recientes_con_el_mouse(app, tmp_path):
 
 # Diálogos
 
+def adelante():
+    """(manija, título) de la ventana que tiene el teclado en Windows."""
+    manija = u32.GetForegroundWindow()
+    texto = ctypes.create_unicode_buffer(200)
+    u32.GetWindowTextW(manija, texto, 200)
+    return manija, texto.value
+
+
 def _con_dialogo(app, orden, pasos):
     """Abre un diálogo, le manda teclas de verdad y espera a que se cierre."""
+    quieto(app.root)
+    print('antes', adelante(), app.root.focus_get())
     visto = []
 
     def seguir(faltan):
@@ -228,12 +238,17 @@ def _con_dialogo(app, orden, pasos):
             app.root.after(50, seguir, faltan)
             return
         visto.append(abiertos[-1])
+        print('con', faltan, adelante(), app.root.focus_get())
         apretar(faltan[0])
         app.root.after(250, seguir, faltan[1:])
     app.root.after(400, seguir, pasos)
-    app.root.after(8000, lambda: [v.destroy() for v in ventanas(app.root)])
+    tope = app.root.after(8000, lambda: [v.destroy() for v in list(ventanas(app.root))])
     desde = time.monotonic()
     r = orden()
+    app.root.after_cancel(tope)
+    quieto(app.root)
+    print('después', adelante(), app.root.focus_get())
+    assert adelante()[0] == int(app.root.frame(), 16), 'al cerrarse, el teclado no volvió a Chispita'
     assert visto and time.monotonic() - desde < 7, 'no se cerró con el teclado'
     return r
 
@@ -263,7 +278,7 @@ def test_pegar_y_ejecutar_con_el_mouse(app, tmp_path):
 
 @pytest.mark.parametrize('programa', ['python.exe', 'pythonw.exe'])
 def test_arranca_como_lo_abre_la_persona(tmp_path, programa):
-    """Primer arranque (pide idioma), elegir con Enter, cerrar, y el segundo arranque directo a la ventana."""
+    """Primer arranque (pide idioma), elegir con Tab y Enter, cerrar, y el segundo arranque directo a la ventana."""
     ejecutable = os.path.join(os.path.dirname(sys.executable), programa)
     if not os.path.exists(ejecutable):      # en un entorno virtual están en Scripts
         ejecutable = os.path.join(sys.base_prefix, programa)
@@ -288,6 +303,7 @@ def test_arranca_como_lo_abre_la_persona(tmp_path, programa):
         time.sleep(1.5)
         foto(f'arranque_{programa[:-4]}_1_idioma')
         assert u32.GetForegroundWindow() in [m for m, _ in ventanas_de(p.pid)], 'la ventana de idioma no quedó adelante'
+        apretar('Tab')
         apretar('Return')
         time.sleep(2.5)
         foto(f'arranque_{programa[:-4]}_2_ventana')

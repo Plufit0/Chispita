@@ -161,4 +161,5 @@ def aplicar(archivo, carpeta, simular, commit):
 
 
 if __name__ == '__main__':
-    chis()
+    # En Windows, click cambia '*.py' por la lista de archivos: rompía --solo, --excluir y los patrones de buscar
+    chis(windows_expand_args=False)

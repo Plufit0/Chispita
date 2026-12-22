@@ -104,6 +104,12 @@ def test_consola_aplicar_por_entrada_estandar(tmp_path):
     assert r.returncode == 0 and (tmp_path / 'ñ.txt').read_text() == 'hola'
 
 
+def test_consola_recibe_los_patrones_tal_cual():
+    """En Windows '--solo *.py' llegaba cambiado por la lista de archivos de la carpeta."""
+    r = _correr('buscar', 'def bajar', RAIZ, '--solo', '*.py')
+    assert r.returncode == 0 and 'repos.py' in r.stdout.decode('utf-8'), r.stderr
+
+
 def test_servidor_mcp(proyecto):
     pedidos = [
         {'id': 0, 'method': 'server/discover', 'params': {}},      # clientes nuevos prueban esto primero

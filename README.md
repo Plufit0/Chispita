@@ -4,6 +4,8 @@
 
 # English
 
+<img src="docs/capturas/marca.png" width="96" alt="Chispita">
+
 Chispita is a desktop tool that acts as a bridge between AI assistants (like ChatGPT, Claude, etc.) and your actual project files. You paste the AI's output ("supertext") into Chispita — it executes the file commands, and can extract your project's current state to feed back to the AI, enabling a continuous working loop.
 
 ## How it works
@@ -16,7 +18,7 @@ AI generates supertext → Chispita executes commands → project files updated
 
 ## Screenshot
 
-![Chispita](docs/capturas/despues_en.png)
+![Chispita](docs/capturas/ventana_en.png)
 
 ## Commands
 
@@ -47,7 +49,7 @@ AI generates supertext → Chispita executes commands → project files updated
 | `TRASH` | Sends files to the Recycle Bin (reversible) |
 | `CONFIG` | Global flags for the whole run (`dry_run`, `format`…) |
 
-These accept **modifiers** (`key: value` lines): `exclude`, `only`, `depth`, `min_size`, `older_than`, `sort`, `top`, `format` (text/csv/json/compact), `base` (write paths relative to a folder), `dry_run`, `max_affected`, `confirm`, and more. Destructive ops default to a `max_affected: 100` safety cap and are logged to `~/.chispita/chispita.log`.
+These accept **modifiers** (`key: value` lines): `exclude`, `only`, `depth`, `min_size`, `older_than`, `sort`, `top`, `format` (text/csv/json/compact), `base` (write paths relative to a folder), `dry_run`, `max_affected`, `confirm`, and more. Destructive ops default to a `max_affected: 100` safety cap and are logged to `~/.chispita/chispita.log`. A misspelled modifier stops the command, anything but a clear "no" in `dry_run` simulates, and the project folder itself can never be deleted.
 
 > **Menu shortcuts:** AI guides, connecting to Claude Code, project overview, code map, search, PC tidying, and Git history with time-travel, without typing any commands.
 
@@ -72,11 +74,13 @@ pip install -r requirements.txt
 ```
 3. Double-click `gui.py` to launch the app.
 
-Tests: `pip install pytest`, then `python -m pytest pruebas`.
+Tests: `pip install pytest`, then `python -m pytest pruebas`. They also run on Windows for every proposed change.
 
 ---
 
 # Español
+
+<img src="docs/capturas/marca.png" width="96" alt="Chispita">
 
 Chispita es una herramienta de escritorio que hace de puente entre asistentes de IA (como ChatGPT, Claude, etc.) y los archivos reales de tu proyecto. Pegás el output de la IA ("supertexto"), Chispita ejecuta los comandos, y puede extraer el estado actual del proyecto para devolvérselo a la IA — habilitando un loop de trabajo continuo.
 
@@ -90,7 +94,9 @@ La IA genera supertexto → Chispita ejecuta comandos → archivos del proyecto 
 
 ## Screenshot
 
-![Chispita](docs/capturas/despues.png)
+![Chispita](docs/capturas/ventana.png)
+
+![Bajar un repo](docs/capturas/bajar_repo.png)
 
 ## Comandos
 
@@ -121,7 +127,7 @@ La IA genera supertexto → Chispita ejecuta comandos → archivos del proyecto 
 | `TRASH` | Envía archivos a la Papelera de Reciclaje (reversible) |
 | `CONFIG` | Flags globales para toda la corrida (`dry_run`, `format`…) |
 
-Aceptan **modificadores** (líneas `clave: valor`): `exclude`, `only`, `depth`, `min_size`, `older_than`, `sort`, `top`, `format` (text/csv/json/compact), `base` (rutas relativas a una carpeta), `dry_run`, `max_affected`, `confirm`, y más. Los destructivos tienen un tope de seguridad `max_affected: 100` por defecto y se registran en `~/.chispita/chispita.log`.
+Aceptan **modificadores** (líneas `clave: valor`): `exclude`, `only`, `depth`, `min_size`, `older_than`, `sort`, `top`, `format` (text/csv/json/compact), `base` (rutas relativas a una carpeta), `dry_run`, `max_affected`, `confirm`, y más. Los destructivos tienen un tope de seguridad `max_affected: 100` por defecto y se registran en `~/.chispita/chispita.log`. Un modificador mal escrito frena el comando, en `dry_run` todo lo que no sea un "no" claro simula, y la carpeta del proyecto no se puede borrar.
 
 > **Menú de accesos rápidos:** guías para la IA, conexión con Claude Code, primer vistazo, mapa del código, búsqueda, ordenar la PC e historial de Git con viaje en el tiempo, sin escribir comandos.
 
@@ -142,4 +148,4 @@ pip install -r requirements.txt
 ```
 3. Hacé doble click en `gui.py` para abrir la aplicación.
 
-Pruebas: `pip install pytest` y después `python -m pytest pruebas`.
+Pruebas: `pip install pytest` y después `python -m pytest pruebas`. También corren en Windows con cada cambio que se propone.

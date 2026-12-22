@@ -15,8 +15,6 @@ internet. En Linux sin pantalla: xvfb-run -s "-screen 0 2560x2000x24" python ...
 import argparse
 import json
 import os
-import re
-import subprocess
 import sys
 import tempfile
 import threading
