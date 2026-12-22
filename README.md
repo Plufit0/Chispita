@@ -74,7 +74,7 @@ pip install -r requirements.txt
 ```
 3. Double-click `gui.py` to launch the app.
 
-Tests: `pip install pytest`, then `python -m pytest pruebas`. They also run on Windows for every proposed change.
+Tests: `pip install pytest`, then `python -m pytest pruebas`. They also run on Windows for every proposed change. `python tools/medir_rendimiento.py` measures speed and memory on a large made-up project.
 
 ---
 
@@ -148,4 +148,4 @@ pip install -r requirements.txt
 ```
 3. Hacé doble click en `gui.py` para abrir la aplicación.
 
-Pruebas: `pip install pytest` y después `python -m pytest pruebas`. También corren en Windows con cada cambio que se propone.
+Pruebas: `pip install pytest` y después `python -m pytest pruebas`. También corren en Windows con cada cambio que se propone. `python tools/medir_rendimiento.py` mide velocidad y memoria con un proyecto grande inventado.

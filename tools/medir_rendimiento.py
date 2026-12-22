@@ -364,7 +364,7 @@ def tabla(antes, despues=None):
     filas = ['| Qué | Antes | Después | |', '|---|---:|---:|---|']
     for k, (que, unidad) in MEDIDAS.items():
         a, d = antes[k], despues[k]
-        cambio = '' if max(a, d) < 1 or abs(a - d) < 0.25 * max(a, d) else f'{a / max(d, 0.1):.1f} veces menos'.replace('.', ',') \
+        cambio = '' if max(a, d) < 1 or abs(a - d) < 0.25 * max(a, d) else 'desapareció' if d < 0.5 else f'{a / max(d, 0.1):.1f} veces menos'.replace('.', ',') \
             if d < a else f'**{d / max(a, 0.1):.1f} veces más**'.replace('.', ',')
         filas.append(f'| {que} | {escribir(a)} {unidad} | {escribir(d)} {unidad} | {cambio} |')
     return '\n'.join(filas)
