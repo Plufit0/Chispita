@@ -79,10 +79,16 @@ class Respaldo:
         self.dir = None
         self.pasos = []
         self.peso = 0
+        self.huellas = {}
+        self._diario = None
 
     def _anotar(self, dato):
-        with open(os.path.join(self.dir, PASOS), 'a', encoding='utf-8') as f:
-            f.write(json.dumps(dato) + '\n')
+        self._diario.write(json.dumps(dato) + '\n')
+        self._diario.flush()
+
+    def _soltar(self):
+        if self._diario:
+            self._diario.close()
 
     def _paso(self, que, ruta, **mas):
         # Las carpetas que van a aparecer por este paso, para sacarlas al deshacer
@@ -99,10 +105,12 @@ class Respaldo:
             base = _base(self.carpeta)
             self.dir = os.path.join(base, datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
             os.makedirs(self.dir)
+            self._diario = open(os.path.join(self.dir, PASOS), 'a', encoding='utf-8')
             self._anotar({'carpeta': self.carpeta, 'fecha': datetime.now().strftime('%Y-%m-%d %H:%M')})
         return os.path.join(self.dir, str(len(self.pasos)))
 
-    def antes_de_escribir(self, ruta):
+    def antes_de_escribir(self, ruta, datos):
+        """'datos' es lo que se va a escribir: sirve para saber después si alguien más lo cambió."""
         ruta, copia = os.path.abspath(ruta), self._lugar()
         if os.path.exists(ruta):
             shutil.copyfile(ruta, copia)
@@ -111,6 +119,7 @@ class Respaldo:
             self._paso('escrito', ruta, copia=os.path.basename(copia))
         else:
             self._paso('escrito', ruta, copia=None)
+        self.huellas[ruta] = hashlib.md5(datos).hexdigest()
 
     def borrar(self, ruta):
         """Borrar es llevarlo al respaldo."""
@@ -133,14 +142,16 @@ class Respaldo:
     def cerrar(self, commit=False):
         if self.dir is None:
             return
-        rutas = {p['ruta'] for p in self.pasos if p['que'] == 'escrito'}
-        self._anotar({'huellas': {r: _huella(r) for r in rutas}, 'peso': self.peso, 'commit': commit})
+        self._anotar({'huellas': self.huellas, 'commit': commit})
+        self._anotar({'peso': self.peso})       # al final, para leer solo eso al hacer lugar
+        self._soltar()
         _podar(os.path.dirname(self.dir))
 
     def volver_atras(self):
         """Algo falló a mitad de camino: todo como estaba. Devuelve lo que no se pudo."""
         if self.dir is None:
             return []
+        self._soltar()
         fallas = _revertir(self.dir, self.pasos, {})
         if not fallas:
             _tirar(self.dir)
@@ -182,12 +193,21 @@ def _todos(base):
         return []
 
 
+def _peso_anotado(carpeta):
+    """Lo que ocupa un respaldo, según su último renglón. Uno que quedó sin terminar no lo dice: se mide."""
+    try:
+        with open(os.path.join(carpeta, PASOS), 'rb') as f:
+            f.seek(max(0, os.path.getsize(f.name) - 60))
+            return json.loads(f.read().splitlines()[-1])['peso']
+    except (OSError, ValueError, LookupError, TypeError):
+        return _peso(carpeta)
+
+
 def _podar(base):
     peso = 0
     for i, carpeta in enumerate(_todos(base)):
-        datos = _leer(carpeta)
-        peso += datos['peso'] if datos else 0
-        if i and (datos is None or i >= MAX_RESPALDOS or peso > MAX_PESO):
+        peso += _peso_anotado(carpeta)
+        if i and (i >= MAX_RESPALDOS or peso > MAX_PESO):
             _tirar(carpeta)
 
 

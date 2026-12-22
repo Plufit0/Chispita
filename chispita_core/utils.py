@@ -5,6 +5,7 @@ import stat
 import subprocess
 import sys
 import threading
+from functools import lru_cache
 
 # En Windows, evita que parpadee una consola negra por cada comando de git.
 SIN_VENTANA = {'creationflags': 0x08000000} if os.name == 'nt' else {}
@@ -76,14 +77,22 @@ def es_de_git(ruta):
     return any(p == '.git' or p.startswith('git~') for p in partes)
 
 
+@lru_cache(maxsize=8)
+def _de_verdad(carpeta):
+    return os.path.normcase(os.path.realpath(carpeta))
+
+
 def motivo_prohibido(ruta, windows=os.name == 'nt'):
     """
     Por qué un CREAR, REPLACE_BLOCK o ELIMINAR no puede tocar esa ruta (clave de i18n), o None si puede. Solo se
     trabaja adentro de la carpeta elegida, también cuando se llega por un enlace.
     """
-    base = os.path.normcase(os.path.realpath(os.getcwd()))
-    lugar = os.path.join(os.path.realpath(os.path.dirname(os.path.abspath(ruta))), os.path.basename(os.path.abspath(ruta)))
-    for r in (lugar, os.path.realpath(ruta)):
+    base = _de_verdad(os.getcwd())
+    completa = os.path.abspath(ruta)
+    lugares = [os.path.join(os.path.realpath(os.path.dirname(completa)), os.path.basename(completa))]
+    if os.path.islink(completa) or os.path.isdir(completa):     # las uniones de Windows no figuran como enlace
+        lugares.append(os.path.realpath(completa))
+    for r in lugares:
         r = os.path.normcase(r)
         if r != base and not r.startswith(base.rstrip(os.sep) + os.sep):
             return 'ops_d_intocable' if es_intocable(ruta) else 'io_afuera'

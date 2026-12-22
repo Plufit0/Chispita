@@ -63,6 +63,8 @@ _EXACTO = re.compile(r'^---(\w+)(?::([^\r\n]+?))?---[ \t]*\r?$', re.MULTILINE)
 _PARECIDO = re.compile(
     '^(' + _ADORNO + ')' + _RAYAS + r'[ \t]*(' + _NOMBRES + r')[ \t]*(?::([^\r\n]*?))?[ \t]*(' + _RAYAS + ')?'
     + _ADORNO + r'\r?$', re.MULTILINE | re.IGNORECASE)
+# Para encontrar rápido los renglones donde vale la pena probar la segunda
+_PISTA = re.compile(r'[-—–―][ \t]*(?:' + _NOMBRES + r')\b', re.IGNORECASE)
 _FIN_EXACTO = re.compile('^' + re.escape(TAG_END), re.MULTILINE)
 
 
@@ -143,8 +145,10 @@ class _Orden:
 def _encabezados(texto):
     """Todos los renglones que son un encabezado, en orden."""
     hallados = {m.start(): _Orden(m, True) for m in _EXACTO.finditer(texto)}
-    for m in _PARECIDO.finditer(texto):
-        if m.start() in hallados:
+    for pista in _PISTA.finditer(texto):
+        inicio = texto.rfind('\n', 0, pista.start()) + 1
+        m = inicio not in hallados and _PARECIDO.match(texto, inicio)
+        if not m:
             continue
         orden = _Orden(m, False)
         # "-- delete: algo" es un comentario de SQL, no un comando: sin las rayas del final se pide lo demás exacto
@@ -161,16 +165,20 @@ def _bloques(texto):
     """
     todos = _encabezados(texto)
     cierres = [m.start() for m in _FIN_EXACTO.finditer(texto)]
+    inicios = [o.inicio for o in todos]
+    # Desde cada posición, cuál es el próximo comando conocido (cualquiera, y escrito tal cual)
+    proximo, proximo_exacto = [len(todos)] * (len(todos) + 1), [len(todos)] * (len(todos) + 1)
+    for n in range(len(todos) - 1, -1, -1):
+        conocido = todos[n].nombre in COMANDOS_CONOCIDOS
+        proximo[n] = n if conocido else proximo[n + 1]
+        proximo_exacto[n] = n if conocido and todos[n].exacto else proximo_exacto[n + 1]
     i = 0
     while i < len(todos):
         orden, desde = todos[i], min(todos[i].cuerpo, len(texto))
         i += 1
         conocido = orden.nombre in COMANDOS_CONOCIDOS
         # El próximo comando que podría ser de verdad: uno a medio escribir solo cuenta si este también lo está.
-        k = i
-        while k < len(todos) and not (todos[k].nombre in COMANDOS_CONOCIDOS
-                                        and (todos[k].exacto or not orden.exacto)):
-            k += 1
+        k = (proximo_exacto if orden.exacto else proximo)[i]
         siguiente = todos[k].inicio if k < len(todos) else len(texto)
         n = bisect_left(cierres, desde)
         cierre = cierres[n] if n < len(cierres) else None
@@ -178,11 +186,11 @@ def _bloques(texto):
         if cierre is not None and cierre > siguiente:
             # Hay otro comando antes del cierre. Si ese trae el suyo escapado, es contenido (un archivo que habla de
             # Chispita); si no, a este le falta el cierre.
-            ultimo = max(o.inicio for o in todos[k:] if o.inicio < cierre)
+            ultimo = inicios[bisect_left(inicios, cierre) - 1]
             if '\\' + TAG_END not in texto[ultimo:cierre]:
                 cierre = None
         if cierre is None:
-            m = _FIN_PARECIDO.search(texto, desde, siguiente)
+            m = _FIN_PARECIDO.search(texto, desde, siguiente if conocido else min(siguiente, inicios[i] if i < len(todos) else siguiente))
             if m:
                 cierre, fin = m.start(), m.end()
             elif not conocido:

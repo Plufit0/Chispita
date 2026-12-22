@@ -7,7 +7,7 @@ from conftest import RAIZ
 
 import chispita
 from chispita_core.i18n import translator
-from chispita_core.io import calcular_creacion, reemplazar_texto
+from chispita_core.io import NoSePuede, calcular_creacion, reemplazar_texto
 from chispita_core.parser import ordenes, parsear_supertexto
 
 FIN, OLD, NEW = '<<<' + 'END>>>', '<<<' + 'OLD>>>', '<<<' + 'NEW>>>'
@@ -155,9 +155,20 @@ def test_un_texto_comun_no_es_un_comando():
 
 def test_comentarios_que_no_son_un_resumen():
     """Hablar del resto de algo, o tener ya ese renglón, no es mandar el código por la mitad."""
-    for renglon in ('# el resto de la división', 'resto = a % b', 'x = [...]', '# lee el resto del archivo'):
+    for renglon in ('# el resto de la división', 'resto = a % b', 'x = [...]', '# lee el resto del archivo',
+                    '# Same as _mul(), with inversed b.', 'print("... el resto")', '# cargando...'):
         assert calcular_creacion(f'a = 1\n{renglon}', 'a.py', 'a = 0\n')
     assert calcular_creacion('a = 1\n# ... el resto igual', 'a.py', 'a = 0\n# ... el resto igual\n')
+
+
+@pytest.mark.parametrize('renglon', [
+    '# ... el resto del código queda igual ...', '// ... resto del código', '// ... existing code ...', '...rest of the code...',
+    '# rest of the code remains the same', '<!-- resto del HTML igual -->', '/* ... demás estilos sin cambios ... */',
+    '# (el resto queda igual)', '// El resto del archivo sigue igual', '{/* ... rest of the code */}', '# Resto del código aquí',
+    '# [...] código anterior', '    # ... other methods ...', '// rest of your code here', '# … código existente …'])
+def test_maneras_de_mandar_el_codigo_por_la_mitad(renglon):
+    with pytest.raises(NoSePuede):
+        calcular_creacion(f'a = 1\n{renglon}\nb = 2', 'a.py', 'a = 0\n')
 
 
 def test_los_mismos_comandos_que_numera_la_ventana():
@@ -170,6 +181,9 @@ def test_un_texto_larguisimo_no_se_cuelga():
     t0 = time.perf_counter()
     parsear_supertexto(crear(texto='- --- *** ``` <<< >>>\n' * 50000))
     parsear_supertexto('---CREAR:a---\n' * 3000)
+    parsear_supertexto('---hola---\n' * 20000)
+    calcular_creacion('    linea = calcular(1)  # nada\n' * 50000, 'a.py', 'x\n')
+    calcular_creacion(' ' * 200000 + '\n' + '#' * 200000, 'a.py', 'x\n')
     assert time.perf_counter() - t0 < 5
 
 

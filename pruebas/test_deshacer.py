@@ -47,8 +47,8 @@ def test_deshacer_de_a_una_ejecucion(proyecto):  # noqa: F811
 
 def test_lo_que_la_persona_cambio_despues_no_se_pierde(proyecto):  # noqa: F811
     aplicar(cambio('"Hola "', '"Chau "') + crear())
-    (proyecto / 'app.py').write_text('lo que escribí yo')
-    (proyecto / 'n.py').write_text('esto también')
+    (proyecto / 'app.py').write_text('lo que escribí yo', encoding='utf-8')
+    (proyecto / 'n.py').write_text('esto también', encoding='utf-8')
     assert set(deshacer.resumen(deshacer.ultimo('.'))['cambiados']) == {'app.py', 'n.py'}
     res = deshacer.deshacer('.')
     assert (proyecto / 'app.py').read_text() == APP and not (proyecto / 'n.py').exists()

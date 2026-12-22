@@ -83,21 +83,34 @@ def codificar(texto, codificacion):
                            else e.object[e.start]))
 
 
-# Un comentario que dice "el resto queda igual" en lugar del resto
-_RESTO = (r"(?:(?:el |your |the |my )?(?:resto|rest)\b|(?:tu |el |your |the )?(?:código|codigo|code) (?:existente|anterior|original)"
-          r"|(?:your |the )?(?:existing|previous|other|remaining) (?:code|functions|methods)|(?:todo |lo demás )?(?:queda |sigue )?igual\b"
-          r"|sin cambios|unchanged|remains?\b|same as)")
-_RESUMIDO = re.compile(r"^[ \t]*(#|//|/\*|<!--|--|;|\{/\*)?[ \t]*[\[(]?[ \t]*(\.\.\.|…)?[^\n]*?" + _RESTO + r"[^\n]*",
-                       re.IGNORECASE | re.MULTILINE)
-_SEGURO = re.compile(r"\.\.\.|…|igual|sin cambios|unchanged|remains|same|\baqu[ií]\b|\bac[aá]\b|\bhere\b", re.IGNORECASE)
+# Un comentario que dice "el resto queda igual" en lugar del resto. Con puntos suspensivos alcanza con que nombre al
+# resto; sin ellos tiene que decirlo entero ("# el resto de la división" es un comentario común).
+_COMENTARIO = re.compile(r"(?:#+|//+|/\*+|<!--|--|;+|\{/\*|\*|')[ \t]*")
+_PUNTOS = re.compile(r"[\[(]?[ \t]*(?:\.\.\.|…)|(?:\.\.\.|…)[ \t]*[\])]?[ \t]*(?:\*/\}?|-->)?$")
+_CODIGO = r"(?:código|codigo|code|archivo|file|funciones|functions|métodos|metodos|methods|clase|class|imports?|script|html|css|estilos|styles)"
+_DICE_RESTO = re.compile(
+    r"\b(?:resto|rest of|igual|sin cambios|unchanged|remains?|same as before)\b"
+    r"|\b(?:existing|previous|other|remaining|your) " + _CODIGO + r"\b|\b" + _CODIGO + r" (?:existentes?|anterior(?:es)?|original(?:es)?)\b")
+_DICE_TODO = re.compile(
+    r"\b(?:resto|rest)\b.*\b" + _CODIGO + r"\b.*\b(?:igual(?:es)?|sin cambios|unchanged|same|aqu[ií]|ac[aá]|here)\b"
+    r"|\b(?:resto|rest)\b.*\b(?:queda|sigue|es|va|todo) igual\b|\brest (?:is |remains |stays )?(?:unchanged|the same)\b"
+    r"|\b" + _CODIGO + r"\b.*\b(?:sin cambios|unchanged|remains? the same|(?:queda|sigue)n? igual)\b")
 
 
 def _renglon_resumido(nuevo, viejo):
     """La IA a veces manda '# ... el resto queda igual ...' en vez del código: guardarlo así borraría lo demás."""
-    for m in _RESUMIDO.finditer(nuevo):
-        renglon = m.group().strip()
-        corto = len(renglon) < 100 and (m.group(2) or m.group(1) and _SEGURO.search(renglon))
-        if corto and renglon not in viejo:
+    for renglon in nuevo.split('\n'):
+        if len(renglon) > 300:
+            continue
+        renglon = renglon.strip()
+        if not 8 < len(renglon) < 100:
+            continue
+        comentario = _COMENTARIO.match(renglon)
+        dicho = renglon[comentario.end():] if comentario else renglon
+        puntos = _PUNTOS.match(dicho) or (comentario and _PUNTOS.search(dicho))
+        if not comentario and not puntos:
+            continue
+        if (_DICE_RESTO if puntos else _DICE_TODO).search(dicho.lower()) and renglon not in viejo:
             return renglon
     return None
 
@@ -163,7 +176,7 @@ def crear_archivo(ruta, contenido, respaldo=None):
     # Se convierte antes de abrir: si el texto no se puede guardar, lo que había sigue ahí.
     datos = datos_de_creacion(ruta, contenido, anterior)
     if respaldo is not None:
-        respaldo.antes_de_escribir(ruta)
+        respaldo.antes_de_escribir(ruta, datos)
     if os.path.dirname(ruta):
         os.makedirs(os.path.dirname(ruta), exist_ok=True)
     _escribir(ruta, datos)
@@ -191,7 +204,7 @@ def replace_block(ruta, contenido_old, contenido_new, respaldo=None):
     original, codificacion = leer_con_codificacion(ruta)
     datos = codificar(calcular_reemplazo(original, contenido_old, contenido_new, ruta), codificacion)
     if respaldo is not None:
-        respaldo.antes_de_escribir(ruta)
+        respaldo.antes_de_escribir(ruta, datos)
     _escribir(ruta, datos)
 
 
