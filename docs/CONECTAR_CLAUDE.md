@@ -71,7 +71,11 @@ Las seis herramientas de lectura no modifican nada. Para aprobarlas de una, agre
 | `bajar_repo` | Bajar un repositorio |
 | `aplicar` | Ejecutar un supertexto: mover, renombrar, mandar a la papelera |
 
-`aplicar` puede simular antes de tocar nada, y no hace commit salvo que se lo pidan.
+`aplicar` puede simular antes de tocar nada, y no hace commit salvo que se lo pidan. Es todo o nada, y lo último se deshace desde la ventana (**Menú > Deshacer lo último**) o por consola:
+
+```bash
+python chis.py deshacer --carpeta C:/ruta/al/proyecto
+```
 
 ## Por consola, sin conectar nada
 

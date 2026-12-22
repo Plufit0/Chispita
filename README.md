@@ -6,7 +6,27 @@
 
 <img src="docs/capturas/marca.png" width="96" alt="Chispita">
 
-Chispita is a desktop tool that acts as a bridge between AI assistants (like ChatGPT, Claude, etc.) and your actual project files. You paste the AI's output ("supertext") into Chispita — it executes the file commands, and can extract your project's current state to feed back to the AI, enabling a continuous working loop.
+Chispita is a desktop tool that carries what an AI writes (ChatGPT, Claude, Gemini, any chat, free ones included) into the real files on your PC. You copy the AI's answer, click one button, and the files change. It also works the other way: it copies your project's current state so you can paste it into the chat.
+
+## Getting started (no terminal needed)
+
+1. Install Python 3 from [python.org](https://www.python.org/downloads/).
+2. On this page: **Code > Download ZIP**. Right-click the file and choose **Extract All**: running it from inside the ZIP does not work.
+3. Double-click `gui.py`. The first time, if something is missing, Chispita offers to install it.
+4. Choose your project's folder.
+5. **Menu > Copy short AI guide**, and paste it into the chat. Once per chat.
+6. Ask for what you want, copy the whole answer and click **Paste and run**.
+
+## If something goes wrong
+
+- **It is all or nothing.** If one change in the answer cannot be made, none is made and no file is left halfway.
+- **It tells you why in plain words**, and **Copy result** leaves the explanation ready to paste to the AI, so it can correct itself.
+- **Menu > Undo the last change** puts the files back as they were, with or without git. It keeps the last 20 runs of each project. What was sent to the Recycle Bin is recovered from there.
+- **`CREAR`, `REPLACE_BLOCK` and `ELIMINAR` never leave the folder you chose**, and never write inside `.git`. The PC tidying commands do work on other folders.
+
+![When something fails, it says why and changes nothing](docs/capturas/problema.png)
+
+It also puts up with what chats do to the text: code fences in the middle, curly quotes, shifted indentation, long dashes, explanations between commands. When there is a doubt, it stops and asks instead of guessing.
 
 ## How it works
 
@@ -24,9 +44,9 @@ AI generates supertext → Chispita executes commands → project files updated
 
 | Command | Action |
 |---|---|
-| `CREAR` | Creates a file |
-| `ELIMINAR` | Deletes a file |
-| `REPLACE_BLOCK` | Replaces a code block |
+| `CREAR` | Creates a file, or replaces it whole |
+| `ELIMINAR` | Deletes a file or folder of the project |
+| `REPLACE_BLOCK` | Changes one part of a file; the rest stays the same, byte by byte |
 | `EXPORT_FILE/FOLDER/ALL` | Extracts project data for the AI |
 | `EXPORT_OVERVIEW` | First look: types, sizes, git, README (~400 tokens) |
 | `EXPORT_MAP` | Functions, classes and Godot scene nodes with line numbers, no bodies |
@@ -51,7 +71,7 @@ AI generates supertext → Chispita executes commands → project files updated
 
 These accept **modifiers** (`key: value` lines): `exclude`, `only`, `depth`, `min_size`, `older_than`, `sort`, `top`, `format` (text/csv/json/compact), `base` (write paths relative to a folder), `dry_run`, `max_affected`, `confirm`, and more. Destructive ops default to a `max_affected: 100` safety cap and are logged to `~/.chispita/chispita.log`. A misspelled modifier stops the command, anything but a clear "no" in `dry_run` simulates, and the project folder itself can never be deleted.
 
-> **Menu shortcuts:** AI guides, connecting to Claude Code, project overview, code map, search, PC tidying, and Git history with time-travel, without typing any commands.
+> **Menu shortcuts:** AI guides, undo, connecting to Claude Code, project overview, code map, search, PC tidying, and Git history with time-travel, without typing any commands.
 
 ## Let Claude drive it directly
 
@@ -65,16 +85,9 @@ Any other AI that can run commands can use the console version: `python chis.py 
 
 Does it save tokens? For exploring a project, yes (2 to 13 times fewer, and far more on Godot scenes); for reading and editing code, barely. Measurements in [docs/INFORME_TOKENS.md](docs/INFORME_TOKENS.md) (Spanish).
 
-## Installation
+## For developers
 
-1. Install Python 3 from [python.org](https://python.org)
-2. Open a terminal in the project folder and run:
-```
-pip install -r requirements.txt
-```
-3. Double-click `gui.py` to launch the app.
-
-Tests: `pip install pytest`, then `python -m pytest pruebas`. They also run on Windows for every proposed change. `python tools/medir_rendimiento.py` measures speed and memory on a large made-up project.
+Dependencies by hand: `pip install -r requirements.txt`. Tests: `pip install pytest`, then `python -m pytest pruebas`. They also run on Windows for every proposed change. `python tools/medir_rendimiento.py` measures speed and memory on a large made-up project.
 
 ---
 
@@ -82,7 +95,29 @@ Tests: `pip install pytest`, then `python -m pytest pruebas`. They also run on W
 
 <img src="docs/capturas/marca.png" width="96" alt="Chispita">
 
-Chispita es una herramienta de escritorio que hace de puente entre asistentes de IA (como ChatGPT, Claude, etc.) y los archivos reales de tu proyecto. Pegás el output de la IA ("supertexto"), Chispita ejecuta los comandos, y puede extraer el estado actual del proyecto para devolvérselo a la IA — habilitando un loop de trabajo continuo.
+Chispita lleva a los archivos de tu PC lo que escribe una IA (ChatGPT, Claude, Gemini o cualquier chat, también los gratis). Copiás la respuesta, tocás un botón y los archivos quedan cambiados. También va para el otro lado: copia cómo está tu proyecto para que se lo pegues a la IA.
+
+## Empezar (sin terminal)
+
+1. Instalá Python 3 desde [python.org](https://www.python.org/downloads/).
+2. En esta página: **Code > Download ZIP**. Clic derecho en el archivo y **Extraer todo**: desde adentro del ZIP no anda.
+3. Doble clic en `gui.py`. La primera vez, si falta algo, Chispita ofrece instalarlo.
+4. Elegí la carpeta de tu proyecto.
+5. **Menú > Copiar guía corta para la IA**, y pegala en el chat. Una vez por chat.
+6. Pedí lo que quieras, copiá la respuesta entera y tocá **Pegar y ejecutar**.
+
+## Si algo sale mal
+
+- **Es todo o nada.** Si un cambio de la respuesta no se puede hacer, no se hace ninguno y ningún archivo queda a medias.
+- **Te dice por qué, en palabras simples**, y **Copiar resultado** deja la explicación lista para pegársela a la IA y que se corrija.
+- **Menú > Deshacer lo último** deja los archivos como estaban, tengas git o no. Guarda las últimas 20 ejecuciones de cada proyecto. Lo que se mandó a la papelera se recupera desde ahí.
+- **`CREAR`, `REPLACE_BLOCK` y `ELIMINAR` nunca salen de la carpeta que elegiste** ni escriben adentro de `.git`. Los comandos de ordenar la PC sí trabajan en otras carpetas.
+
+![Cuando algo falla, dice por qué y no cambia nada](docs/capturas/problema.png)
+
+<img src="docs/capturas/deshacer.png" width="460" alt="Deshacer lo último">
+
+También aguanta lo que los chats le hacen al texto: marcas de código en el medio, comillas tipográficas, sangrías corridas, rayas largas, explicaciones entre comandos. Si hay una duda, frena y avisa en vez de adivinar.
 
 ## Cómo funciona
 
@@ -102,9 +137,9 @@ La IA genera supertexto → Chispita ejecuta comandos → archivos del proyecto 
 
 | Comando | Acción |
 |---|---|
-| `CREAR` | Crea un archivo |
-| `ELIMINAR` | Elimina un archivo |
-| `REPLACE_BLOCK` | Reemplaza un bloque de código |
+| `CREAR` | Crea un archivo, o lo reemplaza entero |
+| `ELIMINAR` | Borra un archivo o una carpeta del proyecto |
+| `REPLACE_BLOCK` | Cambia una parte de un archivo; el resto queda igual, byte por byte |
 | `EXPORT_FILE/FOLDER/ALL` | Extrae datos del proyecto para la IA |
 | `EXPORT_OVERVIEW` | Primer vistazo: tipos, pesos, git, README (~400 tokens) |
 | `EXPORT_MAP` | Funciones, clases y nodos de escenas de Godot con su línea, sin el contenido |
@@ -129,7 +164,7 @@ La IA genera supertexto → Chispita ejecuta comandos → archivos del proyecto 
 
 Aceptan **modificadores** (líneas `clave: valor`): `exclude`, `only`, `depth`, `min_size`, `older_than`, `sort`, `top`, `format` (text/csv/json/compact), `base` (rutas relativas a una carpeta), `dry_run`, `max_affected`, `confirm`, y más. Los destructivos tienen un tope de seguridad `max_affected: 100` por defecto y se registran en `~/.chispita/chispita.log`. Un modificador mal escrito frena el comando, en `dry_run` todo lo que no sea un "no" claro simula, y la carpeta del proyecto no se puede borrar.
 
-> **Menú de accesos rápidos:** guías para la IA, conexión con Claude Code, primer vistazo, mapa del código, búsqueda, ordenar la PC e historial de Git con viaje en el tiempo, sin escribir comandos.
+> **Menú de accesos rápidos:** guías para la IA, deshacer, conexión con Claude Code, primer vistazo, mapa del código, búsqueda, ordenar la PC e historial de Git con viaje en el tiempo, sin escribir comandos.
 
 ## Que Claude la maneje directo
 
@@ -139,13 +174,6 @@ Cualquier otra IA que pueda ejecutar comandos puede usar la consola: `python chi
 
 ¿Ahorra tokens? Para explorar un proyecto, sí (entre 2 y 13 veces menos, y mucho más con escenas de Godot); para leer y editar código, casi nada. Las mediciones están en [docs/INFORME_TOKENS.md](docs/INFORME_TOKENS.md).
 
-## Instalación
+## Para programadores
 
-1. Instalá Python 3 desde [python.org](https://python.org)
-2. Abrí una terminal en la carpeta del proyecto y ejecutá:
-```
-pip install -r requirements.txt
-```
-3. Hacé doble click en `gui.py` para abrir la aplicación.
-
-Pruebas: `pip install pytest` y después `python -m pytest pruebas`. También corren en Windows con cada cambio que se propone. `python tools/medir_rendimiento.py` mide velocidad y memoria con un proyecto grande inventado.
+Dependencias a mano: `pip install -r requirements.txt`. Pruebas: `pip install pytest` y después `python -m pytest pruebas`. También corren en Windows con cada cambio que se propone. `python tools/medir_rendimiento.py` mide velocidad y memoria con un proyecto grande inventado.
