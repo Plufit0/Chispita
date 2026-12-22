@@ -286,9 +286,15 @@ class ChispitaGUI:
     def setup_window(self):
         px = self.tema.px
         self.root.title(self.t('window_title'))
-        ancho = min(px(980), self.root.winfo_screenwidth() - 40)
-        alto = min(px(780), self.root.winfo_screenheight() - 90)
-        self.root.geometry(f"{ancho}x{alto}")
+        x0, y0, x1, y1 = self.tema.pantalla(self.root)
+        barra = px(40)          # el título de la ventana
+        ancho = min(px(980), x1 - x0 - px(20))
+        alto = min(px(780), y1 - y0 - barra)
+        lugar = ""
+        # Con poco lugar (una notebook al 150 %), donde la pone Windows quedaba tapada por la barra de tareas
+        if alto + barra > (y1 - y0) * 0.8:
+            lugar = ident.ubicar(x0 + (x1 - x0 - ancho) // 2, y0 + (y1 - y0 - barra - alto) // 2)
+        self.root.geometry(f"{ancho}x{alto}{lugar}")
         self.root.minsize(min(px(820), ancho), min(px(600), alto))
     
     def load_config(self):

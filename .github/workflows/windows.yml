@@ -16,7 +16,7 @@ env:
 
 jobs:
   pruebas:
-    name: Pruebas, consola y Claude
+    name: Pruebas, consola y servidor
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -50,14 +50,27 @@ jobs:
           python chis.py bajar "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/con espacios/por_git" --metodo git
           python chis.py bajar "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/con espacios/por_zip" --metodo zip
           test -f "$RUNNER_TEMP/con espacios/por_git/gui.py" -a -f "$RUNNER_TEMP/con espacios/por_zip/gui.py"
-      - name: Conectar con Claude Code
-        shell: bash
+      - name: Servidor para Claude, con el cliente oficial
+        shell: python
         run: |
-          set -ex
-          npm install --global --silent @anthropic-ai/claude-code
-          claude mcp add chispita --scope user -- "$(python -c 'import sys; print(sys.executable.replace(chr(92), "/"))')" "$(pwd -W)/chispita_mcp.py"
-          claude mcp list | tee "$RUNNER_TEMP/mcp.txt"
-          grep -q "chispita.*Connected" "$RUNNER_TEMP/mcp.txt"
+          import asyncio, os, subprocess, sys
+          subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'mcp>=2'], check=True)
+          from mcp import ClientSession, StdioServerParameters
+          from mcp.client.stdio import stdio_client
+
+          async def probar():
+              servidor = StdioServerParameters(command=sys.executable, args=[os.path.abspath('chispita_mcp.py')])
+              async with stdio_client(servidor) as canales, ClientSession(*canales) as claude:
+                  await claude.initialize()
+                  print([h.name for h in (await claude.list_tools()).tools])
+                  for nombre, datos in (('resumen', {'ruta': '.'}), ('mapa', {'ruta': 'chis.py'}),
+                                        ('aplicar', {'carpeta': '.', 'simular': True,
+                                                     'supertexto': '---CREAR:./ñ.txt---\nx\n<<<' + 'END>>>\n'})):
+                      r = await claude.call_tool(nombre, datos)
+                      print(ascii(r.content[0].text[:300]))
+                      assert not r.is_error
+              assert not os.path.exists('ñ.txt')
+          asyncio.run(probar())
 
   ventana:
     name: Ventana al ${{ matrix.escala }}%
@@ -88,7 +101,6 @@ jobs:
         if: always()
         run: |
           python tools/ver.py capturas
-          python tools/sonda.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

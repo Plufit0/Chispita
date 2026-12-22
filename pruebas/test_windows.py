@@ -181,7 +181,18 @@ def test_menu_entero_en_la_pantalla_con_la_ventana_al_borde(app):
         app.menu_abierto.cerrar()
 
 
-def test_menu_y_ventana_abren_rapido(app):
+def test_la_ventana_abre_entera_sin_quedar_bajo_la_barra_de_tareas(abrir):     # noqa: F811
+    raiz = abrir().root
+    quieto(raiz)
+    x0, y0, x1, y1 = area_de_trabajo()
+    r = wintypes.RECT()
+    u32.GetWindowRect(int(raiz.frame(), 16), ctypes.byref(r))
+    print('ventana', (r.left, r.top, r.right, r.bottom), 'lugar', (x0, y0, x1, y1))
+    borde = 12      # Windows cuenta un borde invisible alrededor
+    assert x0 - borde <= r.left and y0 <= r.top and r.right <= x1 + borde and r.bottom <= y1 + borde
+
+
+def test_menu_abre_rapido(app):
     tiempos = []
     for _ in range(5):
         desde = time.perf_counter()
