@@ -15,6 +15,8 @@ internet. En Linux sin pantalla: xvfb-run -s "-screen 0 2560x2000x24" python ...
 import argparse
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -73,7 +75,7 @@ class Fotografo:
 
     # Lo que hace falta para que se vea siempre igual
     def _proyecto(self):
-        for d in ('arte/fondos', 'arte/personajes', 'escenas', 'scripts', 'sonidos', '.git'):
+        for d in ('arte/fondos', 'arte/personajes', 'escenas', 'scripts', 'sonidos'):
             os.makedirs(os.path.join(self.real, d))
 
     def _jugador(self):
@@ -84,6 +86,10 @@ class Fotografo:
     def _trucos(self):
         """El proyecto se llama C:/Proyectos/Mi juego aunque viva en una carpeta temporal."""
         correr, real = gui.correr, self.real
+        # Los respaldos de "Deshacer" tampoco van a la carpeta de nadie
+        os.environ['HOME'] = os.environ['USERPROFILE'] = tempfile.mkdtemp(prefix='chispita_casa_')
+        ultimo = gui.deshacer.ultimo
+        gui.deshacer.ultimo = lambda carpeta: ultimo(real if carpeta == PROYECTO else carpeta)
 
         def correr_de_mentira(args, **kw):
             if kw.get('cwd') == PROYECTO:
@@ -96,8 +102,9 @@ class Fotografo:
                 return res
             return correr(args, **kw)
         gui.correr = correr_de_mentira
-        # Sin el commit automático: el proyecto de mentira no es un repositorio
-        os.environ['GIT_DIR'] = os.path.join(real, '.git', 'nada')
+        # Un repositorio propio: que no use uno que haya más arriba
+        if shutil.which('git'):
+            subprocess.run(['git', 'init', '-q'], cwd=real, check=True)
         gui.os.path.isdir = lambda r, _de=os.path.isdir: r == PROYECTO or _de(r)
         motor_io.is_git_clean = lambda cwd: True
         gui.detectar_faltantes = lambda base: []
@@ -234,6 +241,7 @@ def principal(f):
     f.limpiar(app)
     f.correr(app, MONEDA + VELOCIDAD)
     f.foto('04_termino_bien')
+    f.dialogo('42_deshacer', app.undo_ui)
     app.show_menu()
     m = app.menu_abierto
     m._marcar([o.texto for o in m.opciones].index(translator.get('menu_search')))
@@ -248,6 +256,10 @@ def principal(f):
     f.correr(app, MONEDA + CAMBIO.format(f='jugador', v='const VELOCIDAD := 220.0', n='x')
              + CAMBIO.format(f='tienda', v='a', n='b'))
     f.foto('05_con_problemas')
+    f.limpiar(app)
+    app.commands_text.insert('1.0', '```gdscript\nextends Area2D\n```')
+    app.start_execution_thread()
+    f.foto('43_sin_comandos_de_chispita')
     f.limpiar(app)
     f.correr(app, f'---EXPORT_TREE:.---\n{FIN}')
     f.foto('06_export_listo')
@@ -326,7 +338,7 @@ def dialogos(f):
               escribir('prueba_salto'))
     f.dialogo('15_ayuda', app.show_help)
     app.project_path.set(PROYECTO)
-    app.commands_text.insert('1.0', f'---EXPORT_TREE:.---\n{FIN}')
+    app.commands_text.insert('1.0', MONEDA)
     app.history_data = {os.path.normpath(PROYECTO): [app.get_hash(app.commands_text.get('1.0', tk.END).strip())]}
     f.dialogo('16_comando_repetido', app.start_execution_thread)
     app.project_path.set('')
@@ -424,7 +436,7 @@ def ingles_y_minima(f):
     f.cerrar()
 
 
-GRUPOS = ((principal, ('02', '03', '04', '05', '06', '07', '08', '09')), (exportar, ('12', '29', '30', '31', '32', '33')),
+GRUPOS = ((principal, ('02', '03', '04', '05', '06', '07', '08', '09', '42', '43')), (exportar, ('12', '29', '30', '31', '32', '33')),
           (dialogos, ('01', '10', '11', '13', '14', '15', '16', '17', '18', '34', '35', '36', '37')),
           (requerimientos, ('20', '21', '22', '23', '41')), (bajar, ('24', '25', '26', '27', '28')),
           (ingles_y_minima, ('19', '38', '39', '40')))
