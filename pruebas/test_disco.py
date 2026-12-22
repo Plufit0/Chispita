@@ -94,7 +94,10 @@ def test_el_simulacro_tiene_en_cuenta_los_pasos_anteriores(carpeta):
           + REEMPLAZO.format(f='n.py', v='x = 2', n='x = 3') + f'---ELIMINAR:./n.py---\n{FIN}\n'
           + REEMPLAZO.format(f='n.py', v='x = 3', n='x = 4') + f'---ELIMINAR:./noexiste---\n{FIN}\n')
     assert _estados(st, dry_run=True) == ['dry_run'] * 4 + ['error'] * 2
-    assert _estados(st) == ['ok'] * 4 + ['error'] * 2, 'de verdad da lo mismo'
+    assert _estados(st) == ['not_applied'] * 4 + ['error'] * 2, 'de verdad fallan los mismos, y no se hace ninguno'
+    bien = st.split('---REPLACE_BLOCK')
+    bien = '---REPLACE_BLOCK'.join(bien[:3]) + f'---ELIMINAR:./noexiste---\n{FIN}\n'
+    assert _estados(bien) == ['ok'] * 4 + ['error'], 'borrar lo que ya no está no frena lo demás'
 
 
 def test_el_simulacro_ve_dos_archivos_que_van_al_mismo_lugar(carpeta):
@@ -158,10 +161,10 @@ def test_un_comando_cortado_o_mal_armado_se_informa(carpeta):
     """La IA a veces corta la respuesta por la mitad."""
     for st in (f'---CREAR:./n.txt---\nx\n{FIN}\n---CREAR:./cortado.txt---\nhola',
                f'---CREAR:./n.txt---\nx\n{FIN}\n---REPLACE_BLOCK:./n.txt---\nsin etiquetas\n{FIN}\n'):
-        assert _estados(st) == ['ok', 'error']
+        assert _estados(st) == ['not_applied', 'error']
         ok, texto = acciones.aplicar(st, carpeta)
         assert not ok and 'errores 1' in texto
-    assert not (carpeta / 'cortado.txt').exists()
+    assert not (carpeta / 'cortado.txt').exists() and not (carpeta / 'n.txt').exists(), 'todo o nada'
     assert len(parsear_supertexto(f'---CREAR:./n.txt---\nx\n{FIN}\nListo, ---con esto--- alcanza.\n---\n')) == 1
 
 

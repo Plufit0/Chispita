@@ -12,6 +12,7 @@ respuestas cortas, rutas relativas y código de salida 0 (bien) o 1 (mal).
     python chis.py pesos|duplicados|inventario CARPETA
     python chis.py bajar URL [CARPETA]          baja un repo
     python chis.py aplicar supertexto.txt       ejecuta un supertexto ('-' = entrada estándar)
+    python chis.py deshacer [--carpeta C]       deja los archivos como antes de lo último que se aplicó
 
 Los comandos y opciones aceptan también --help. Idioma: CHISPITA_LANG=es|en.
 """
@@ -158,6 +159,14 @@ def aplicar(archivo, carpeta, simular, commit):
     except OSError as e:
         ok, salida = False, f"[ERROR] {e}"
     _emitir(acciones.recortar(salida), ok)
+
+
+@chis.command()
+@click.option('--carpeta', default='.', help='El proyecto')
+def deshacer(carpeta):
+    """Deja los archivos como antes de lo último que se aplicó en esa carpeta."""
+    ok, salida = acciones.deshacer(carpeta)
+    _emitir(salida, ok)
 
 
 if __name__ == '__main__':
