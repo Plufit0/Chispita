@@ -126,8 +126,12 @@ jobs:
         shell: bash
         run: |
           set -e
-          python tools/medir_rendimiento.py --datos "$RUNNER_TEMP/datos" --json despues.json
+          for vuelta in 1 2; do
+            python tools/medir_rendimiento.py --datos "$RUNNER_TEMP/datos" --json despues.json
+            if [ -d antes ]; then
+              python tools/medir_rendimiento.py --codigo antes --datos "$RUNNER_TEMP/datos" --json antes.json
+            fi
+          done
           if [ -d antes ]; then
-            python tools/medir_rendimiento.py --codigo antes --datos "$RUNNER_TEMP/datos" --json antes.json
             python tools/medir_rendimiento.py --comparar antes.json despues.json | tee -a "$GITHUB_STEP_SUMMARY"
           fi

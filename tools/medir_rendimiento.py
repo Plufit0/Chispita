@@ -4,8 +4,11 @@
     python tools/medir_rendimiento.py --codigo OTRA --json a.json  mide otra copia (por ejemplo, la versión anterior)
     python tools/medir_rendimiento.py --comparar a.json b.json     tabla de antes y después, en Markdown
 
-Tarda alrededor de un minuto. El proyecto inventado tiene 3.000 archivos de código, 3.000 carpetas ajenas (node_modules)
-y 4.000 versiones de git. Con --datos CARPETA se arma ahí una sola vez y se vuelve a usar.
+Si el archivo de --json ya existe se queda con la menor de cada medida: midiendo dos veces cada copia, intercaladas, se va
+casi todo el ruido de una máquina compartida. La tabla solo marca diferencias de más del 25 %.
+
+Tarda menos de un minuto. El proyecto inventado tiene 3.000 archivos de código, 3.000 carpetas ajenas (node_modules) y
+4.000 versiones de git. Con --datos CARPETA se arma ahí una sola vez y se vuelve a usar.
 """
 import argparse
 import json
@@ -283,8 +286,9 @@ def hijo_ventana(datos):
     texto, salida = supertexto(30, 190), '\n'.join(f'[OK] a{i}' for i in range(20))
 
     def ejecucion():
-        app.commands_text.delete('1.0', 'end')
-        app.commands_text.insert('1.0', texto)
+        raiz.clipboard_clear()
+        raiz.clipboard_append(texto)
+        app.paste_and_execute()
         app.log_output(salida)
         raiz.update()
     for _ in range(5):
@@ -360,7 +364,7 @@ def tabla(antes, despues=None):
     filas = ['| Qué | Antes | Después | |', '|---|---:|---:|---|']
     for k, (que, unidad) in MEDIDAS.items():
         a, d = antes[k], despues[k]
-        cambio = '' if max(a, d) < 1 or abs(a - d) < 0.15 * max(a, d) else f'{a / max(d, 0.1):.1f} veces menos'.replace('.', ',') \
+        cambio = '' if max(a, d) < 1 or abs(a - d) < 0.25 * max(a, d) else f'{a / max(d, 0.1):.1f} veces menos'.replace('.', ',') \
             if d < a else f'**{d / max(a, 0.1):.1f} veces más**'.replace('.', ',')
         filas.append(f'| {que} | {escribir(a)} {unidad} | {escribir(d)} {unidad} | {cambio} |')
     return '\n'.join(filas)
@@ -385,6 +389,9 @@ def main():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         r = medir(os.path.abspath(o.codigo), os.path.realpath(o.datos or os.path.join(tmp, 'datos')))
     if o.json:
+        if os.path.exists(o.json):
+            with open(o.json, encoding='utf-8') as f:
+                r = {k: min(v, r[k]) for k, v in json.load(f).items()}
         with open(o.json, 'w', encoding='utf-8') as f:
             json.dump(r, f)
     print(tabla(r))

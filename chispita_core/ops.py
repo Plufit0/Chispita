@@ -419,6 +419,20 @@ def _hash_archivo(ruta, algo='md5', sample=False):
         return ""
 
 
+def _con_igual_comienzo(archivos):
+    """De varios archivos del mismo peso, los que comparten los primeros 64 KB con otro: el resto no puede ser repetido
+    y no hace falta leerlo entero."""
+    por_comienzo = {}
+    for a in archivos:
+        try:
+            with open(a, 'rb') as f:
+                por_comienzo.setdefault(hashlib.md5(f.read(65536)).digest(), []).append(a)
+        except OSError:
+            pass                # no se puede leer: tampoco se podría comparar
+    posibles = {a for grupo in por_comienzo.values() if len(grupo) > 1 for a in grupo}
+    return [a for a in archivos if a in posibles]
+
+
 def _quizas_output_to(contenido, mods, ruta, prefijo='export'):
     """Si hay output_to, escribe a exports/<nombre> y devuelve un aviso corto."""
     destino = mods.get('output_to')
@@ -522,7 +536,7 @@ def export_duplicates(ruta_base, mods):
                 clave = (os.path.basename(a).lower(), tam)
                 grupos.setdefault(clave, []).append(a)
         else:  # hash
-            for a in archivos:
+            for a in archivos if sample else _con_igual_comienzo(archivos):
                 h = _hash_archivo(a, hash_algo, sample=sample)
                 if not h:
                     continue
