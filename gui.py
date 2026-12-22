@@ -39,7 +39,7 @@ def _leer_requerimientos(base_dir):
                 linea = linea.strip()
                 if not linea or linea.startswith("#"):
                     continue
-                nombre = re.split(r"[<>=!~; ]", linea, 1)[0].strip()
+                nombre = re.split(r"[<>=!~; ]", linea, maxsplit=1)[0].strip()
                 if nombre:
                     nombres.append(nombre)
     except Exception:

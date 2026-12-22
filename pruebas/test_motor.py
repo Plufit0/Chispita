@@ -106,7 +106,7 @@ def test_consola_aplicar_por_entrada_estandar(tmp_path):
 
 def test_consola_recibe_los_patrones_tal_cual():
     """En Windows '--solo *.py' llegaba cambiado por la lista de archivos de la carpeta."""
-    r = _correr('buscar', 'def bajar', RAIZ, '--solo', '*.py')
+    r = _correr('buscar', 'def bajar', '.', '--solo', '*.py', cwd=RAIZ)
     assert r.returncode == 0 and 'repos.py' in r.stdout.decode('utf-8'), r.stderr
 
 

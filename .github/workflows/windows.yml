@@ -86,7 +86,9 @@ jobs:
         run: python tools/capturas.py capturas
       - name: Mostrar capturas (temporal)
         if: always()
-        run: python tools/ver.py capturas
+        run: |
+          python tools/ver.py capturas
+          python tools/sonda.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

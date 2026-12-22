@@ -5,7 +5,7 @@ import string
 import time
 
 import pytest
-from conftest import RAIZ
+from conftest import RAIZ, ventana_nueva
 
 import iconos
 import identidad as ident
@@ -65,11 +65,8 @@ def _ejecutar(app, raiz, supertexto):
 
 
 def test_la_ventana_abre_ejecuta_y_cambia_de_idioma(tmp_path, monkeypatch):
-    tk = pytest.importorskip('tkinter')
-    try:
-        raiz = tk.Tk()
-    except tk.TclError:
-        pytest.skip('sin pantalla')
+    pytest.importorskip('tkinter')
+    raiz = ventana_nueva()
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'gui_config.json').write_text('{"language": "es"}')
     import gui

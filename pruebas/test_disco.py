@@ -56,11 +56,12 @@ def test_eliminar_carpeta_con_archivos_de_solo_lectura(carpeta):
 
 
 @pytest.mark.parametrize('cuerpo', ['older_than: 6 meses', 'min_size: 1,5GB', 'max_size: mucho', 'newer_than: ayer',
-                                    'older_then: 6m'])
+                                    'older_then: 6m', 'depth: poco', 'max_affected: mil', 'only:'])
 def test_un_filtro_mal_escrito_no_manda_todo_a_la_papelera(carpeta, papelera, cuerpo):
     """Un filtro que no se entendía se ignoraba: iba todo a la papelera."""
-    assert 'error' in _estados(f'---TRASH:{carpeta / "sub"}---\n{cuerpo}\n{FIN}\n')
-    assert papelera == []
+    res = chispita.procesar_supertexto(f'---TRASH:{carpeta / "sub"}---\n{cuerpo}\n{FIN}\n', auto_commit=False)['results']
+    assert [r['status'] for r in res] == ['error'] and papelera == []
+    assert 'no se hizo nada' in res[0]['error'] and cuerpo.split(':')[0] in res[0]['error']
 
 
 def test_papelera_con_filtro_bien_escrito(carpeta, papelera):

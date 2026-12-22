@@ -3,14 +3,12 @@ import json
 import os
 import re
 import subprocess
-import sys
 import threading
 import time
 
 import pytest
-from conftest import RAIZ, git
+from conftest import RAIZ, git, ventana_nueva
 
-import identidad as ident
 from chispita_core.i18n import translator
 
 tk = pytest.importorskip('tkinter')
@@ -33,12 +31,7 @@ def abrir(tmp_path, monkeypatch):
     def _abrir(config=(('language', 'es'),), antes=lambda raiz: None):
         if config is not None:
             (tmp_path / 'gui_config.json').write_text(json.dumps(dict(config)))
-        try:
-            raiz = tk.Tk()
-        except tk.TclError as e:
-            if os.name == 'nt':
-                raise
-            pytest.skip(f'sin pantalla: {e}')
+        raiz = ventana_nueva()
         raices.append(raiz)
         antes(raiz)
         app = gui.ChispitaGUI(raiz)

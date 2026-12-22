@@ -138,8 +138,15 @@ def _medida(mods, clave, convertir):
     valor = mods.get(clave)
     medida = convertir(valor)
     if medida is None and valor is not None:
-        raise ValueError(_t('ops_filtro_malo', clave=clave, valor=valor))
+        raise ValueError(_t('ops_filtro_malo', que=clave, valor=valor))
     return medida
+
+
+def _numero(mods, clave, defecto=None):
+    valor = mods.get(clave)
+    if valor in (None, ''):
+        return defecto
+    return _medida(mods, clave, lambda v: int(v) if re.fullmatch(r'\s*\d+\s*', str(v)) else None)
 
 
 def revisar_pedido(mods, lineas=()):
@@ -149,11 +156,11 @@ def revisar_pedido(mods, lineas=()):
     """
     for clave in ('only', 'exclude', 'depth'):
         if clave in mods and not mods[clave].strip():
-            raise ValueError(_t('ops_filtro_malo', clave=clave, valor=''))
+            raise ValueError(_t('ops_filtro_malo', que=clave, valor=''))
     for linea in lineas:
         m = re.match(r'([A-Za-z_][\w-]+)\s*:(\s|$)', linea)
         if m and '->' not in linea and not os.path.lexists(linea):
-            raise ValueError(_t('ops_mod_desconocido', clave=m.group(1)))
+            raise ValueError(_t('ops_mod_desconocido', que=m.group(1)))
 
 
 def _coincide_alguno(nombre, patrones):
@@ -177,8 +184,7 @@ def iter_files(base, mods):
     only = _lista_mod(mods, 'only')
     include_hidden = _bool_mod(mods, 'include_hidden', False)
     follow = _bool_mod(mods, 'follow_junctions', False)
-    depth = mods.get('depth')
-    depth = int(depth) if depth not in (None, '') else None
+    depth = _numero(mods, 'depth')
     min_size = _medida(mods, 'min_size', parse_size)
     max_size = _medida(mods, 'max_size', parse_size)
     campo_fecha = (mods.get('by') or 'mtime').strip().lower()
@@ -316,9 +322,7 @@ def export_inventory(ruta_base, mods):
         key_time=lambda f: f['mtime'],
         key_name=lambda f: f['path'].lower(),
     )
-    top = mods.get('top')
-    if top not in (None, ''):
-        filas = filas[:int(top)]
+    filas = filas[:_numero(mods, 'top')]
 
     formato = (mods.get('format') or 'text').strip().lower()
     contenido = _render_inventory(filas, formato, campo_fecha, con_hash, ruta)
@@ -442,8 +446,7 @@ def export_sizes(ruta_base, mods):
         return {'ok': False, 'contenido': _t('ops_err_no_exist', cmd='SIZES', ruta=ruta),
                 'results': [], 'affected': 0, 'blocked': False}
 
-    depth = mods.get('depth')
-    depth = int(depth) if depth not in (None, '') else 1
+    depth = _numero(mods, 'depth', 1)
     base_depth = ruta.rstrip(os.sep).count(os.sep)
 
     # Peso total por cada archivo, atribuido a su carpeta de nivel <= depth.
@@ -466,9 +469,7 @@ def export_sizes(ruta_base, mods):
                      key_size=lambda x: x['bytes'],
                      key_time=lambda x: x['files'],
                      key_name=lambda x: x['folder'].lower())
-    top = mods.get('top')
-    if top not in (None, ''):
-        items = items[:int(top)]
+    items = items[:_numero(mods, 'top')]
 
     formato = (mods.get('format') or 'text').strip().lower()
     if formato == 'csv':
@@ -576,10 +577,7 @@ def export_duplicates(ruta_base, mods):
 # ==========================================================================
 def _chequear_tope(cantidad, mods, config):
     """Devuelve (permitido, mensaje). Aplica max_affected + confirm."""
-    tope = mods.get('max_affected', config.get('max_affected'))
-    if tope in (None, ''):
-        tope = MAX_AFFECTED_DEFAULT
-    tope = int(tope)
+    tope = _numero(mods if 'max_affected' in mods else config, 'max_affected', MAX_AFFECTED_DEFAULT)
     confirm = _bool_mod(mods, 'confirm', False) or _bool_mod(config, 'confirm', False)
     if cantidad > tope and not confirm:
         return False, _t('ops_blocked', n=cantidad, t=tope)

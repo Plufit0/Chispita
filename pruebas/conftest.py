@@ -3,6 +3,7 @@ No usan internet ni tocan nada fuera de carpetas temporales."""
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -14,6 +15,21 @@ os.environ['CHISPITA_LANG'] = 'es'
 def git(*args, cwd):
     subprocess.run(['git', '-c', 'user.name=x', '-c', 'user.email=x@x', '-c', 'init.defaultBranch=main',
                     '-c', 'commit.gpgsign=false', *args], cwd=cwd, check=True, capture_output=True)
+
+
+def ventana_nueva():
+    """tk.Tk(), o saltear la prueba si no hay pantalla. En Windows, abrir y cerrar muchas en el mismo proceso a veces
+    falla al leer los archivos de Tcl (es de Python, no de Chispita): se reintenta, y si no hay caso falla la prueba."""
+    import tkinter as tk
+    for quedan in range(9, -1, -1):
+        try:
+            return tk.Tk()
+        except tk.TclError as e:
+            if os.name != 'nt':
+                pytest.skip(f'sin pantalla: {e}')
+            if not quedan:
+                raise
+            time.sleep(0.2)
 
 
 @pytest.fixture(autouse=True)
