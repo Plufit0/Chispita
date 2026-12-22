@@ -119,6 +119,7 @@ class ChispitaGUI:
         self.temp_comandos, self.temp_exports = base_temp + ".txt", base_temp + ".json"
         self.textos = []        # (control, clave): lo que cambia al cambiar de idioma
         self._hubo_problema = self._hay_resultado = False
+        self._para_deshacer = 0     # letras que guarda Ctrl+Z del cuadro de comandos
         # Antes que nada: la ventana de idioma es la primera que se ve y ya tiene que llevar la marca
         root.iconphoto(True, *(self.tema.marca('chispita', lado) for lado in (64, 48, 32, 24, 16)))
 
@@ -541,13 +542,56 @@ class ChispitaGUI:
             if not isinstance(content, str) or not content.strip():
                 raise tk.TclError("Contenido no es texto")
                 
-            self.commands_text.delete("1.0", tk.END)
-            self.commands_text.insert("1.0", content)
+            self._poner_comandos(content)
             self.start_execution_thread()
         except tk.TclError:
             self.log_output(self.translator.get('log_clipboard_empty'))
         except Exception as e:
             self.log_output(f"{self.translator.get('log_paste_error')} {e}")
+
+    TOPE_DESHACER = 4_000_000
+
+    def _poner_comandos(self, texto):
+        """Cambia todo lo que hay en el cuadro. Ctrl+Z recuerda cada texto que pasó por ahí: después de un día de trabajo
+        eran cientos de megas. Pasado el tope se olvida de los viejos; el último cambio siempre se puede deshacer."""
+        cuadro = self.commands_text
+        cambio = len(cuadro.get("1.0", tk.END)) + len(texto)
+        self._para_deshacer += cambio
+        if self._para_deshacer > self.TOPE_DESHACER:
+            cuadro.edit_reset()
+            self._para_deshacer = cambio
+        cuadro.delete("1.0", tk.END)
+        cuadro.insert("1.0", texto)
+
+    def _sin_trabar(self, tarea):
+        """Hace `tarea` (que no puede tocar la ventana) en otro hilo, la espera con la ventana viva y devuelve su
+        resultado. Lo que termina enseguida ni se nota."""
+        res = {}
+
+        def trabajar():
+            try:
+                res['valor'] = tarea()
+            except Exception as e:
+                res['falla'] = e
+        hilo = threading.Thread(target=trabajar)
+        hilo.start()
+        hilo.join(0.05)
+        if hilo.is_alive():
+            antes = self._estado_actual
+            self._ocupado(True)
+            self._estado('status_running', 'reloj')
+            try:
+                while hilo.is_alive():
+                    self.root.update()
+                    hilo.join(0.01)
+                self._ocupado(False)
+                self._estado(*antes)
+            except tk.TclError:         # cerraron Chispita: git termina lo suyo y recién ahí se va
+                hilo.join()
+                raise SystemExit
+        if 'falla' in res:
+            raise res['falla']
+        return res['valor']
 
     def execute_commands_direct(self):
         if self.is_running: return
@@ -746,8 +790,7 @@ class ChispitaGUI:
     def _mandar(self, comando, ruta=".", *modificadores):
         """Escribe un comando en el cuadro y lo ejecuta."""
         cuerpo = "".join(m + "\n" for m in modificadores)
-        self.commands_text.delete("1.0", tk.END)
-        self.commands_text.insert("1.0", f"---{comando}:{ruta}---\n{cuerpo}{FIN}")
+        self._poner_comandos(f"---{comando}:{ruta}---\n{cuerpo}{FIN}")
         self.execute_commands_direct()
 
     def search_ui(self):
@@ -879,26 +922,33 @@ class ChispitaGUI:
 
     def return_to_main_branch_ui(self):
         project = self.project_path.get().strip()
-        if not project or not os.path.isdir(project): return
+        if self.is_running or not project or not os.path.isdir(project): return
         
         from chispita_core.io import get_current_branch, checkout_main_branch, is_git_clean, run_git_commit
         
-        actual = get_current_branch(project)
-        if actual in ["main", "master"]:
+        def volver():
+            if get_current_branch(project) in ["main", "master"]:
+                return None
+            sucio = not is_git_clean(project)
+            if sucio:
+                run_git_commit("Auto-commit al volver a main", silencioso=True, cwd=project)
+            return (sucio, *checkout_main_branch(project))
+
+        res = self._sin_trabar(volver)
+        if res is None:
             self.log_output(self.translator.get('git_msg_main_already'))
             return
-            
-        if not is_git_clean(project):
-            run_git_commit("Auto-commit al volver a main", silencioso=True, cwd=project)
+        sucio, success, err = res
+        if sucio:
             self.log_output(self.translator.get('git_err_dirty'))
-            
-        success, err = checkout_main_branch(project)
         if success:
             self.log_output(self.translator.get('git_msg_main_success'))
         else:
             self.log_output(f"[ERROR] {err}")
 
     def git_history_ui(self):
+        if self.is_running:
+            return
         project = self.project_path.get().strip()
         if not project or not os.path.isdir(project):
             self._avisar('alert_path_empty')
@@ -909,16 +959,23 @@ class ChispitaGUI:
     def _dialogo_historial(self, project_path):
         from chispita_core.io import get_git_history, is_git_clean, checkout_commit_as_branch, run_git_commit
 
+        versiones = self._sin_trabar(lambda: get_git_history(project_path))
         d = self.tema.dialogo(self.t('dialog_git_history_title'), 800, alto=560, margen=20)
-        versiones = get_git_history(project_path)
+        d.puede_cerrar = lambda: not self.is_running        # a mitad de un viaje, no
         lista = self.tema.planilla(d.cuerpo, alto=8, quiebre="none")
         lista.marco.pack(fill=tk.BOTH, expand=True)
 
         def viajar():
-            if lista.elegida is None:
+            if lista.elegida is None or self.is_running:
                 return
-            if not is_git_clean(project_path):
-                run_git_commit("Auto-commit antes del viaje temporal", silencioso=True, cwd=project_path)
+            version = versiones[lista.elegida]["hash"]
+
+            def guardar():
+                sucio = not is_git_clean(project_path)
+                if sucio:
+                    run_git_commit("Auto-commit antes del viaje temporal", silencioso=True, cwd=project_path)
+                return sucio
+            if self._sin_trabar(guardar):
                 self.log_output(self.t('git_err_dirty'))
             rama = self._pedir_texto(self.t('git_prompt_branch_title'), self.t('git_prompt_branch_msg'), d.ventana)
             if not rama:
@@ -926,7 +983,7 @@ class ChispitaGUI:
             if not re.match(r'^[a-zA-Z0-9\-_]+$', rama):
                 self._avisar('git_err_branch_name', 'problema', 'alert_error_title', d.ventana)
                 return
-            success, err = checkout_commit_as_branch(project_path, versiones[lista.elegida]["hash"], rama)
+            success, err = self._sin_trabar(lambda: checkout_commit_as_branch(project_path, version, rama))
             if success:
                 self.log_output(f"{self.t('git_msg_travel_success')} {rama}")
                 d.cerrar()
@@ -982,15 +1039,28 @@ class ChispitaGUI:
         dibujo, resultado = self.tema.icono('carpeta'), {'v': None}
 
         raiz = arbol.insert("", tk.END, text="  " + (os.path.basename(project_path) or project_path), image=dibujo, open=True)
-        rutas, nodos = {raiz: project_path}, {project_path: raiz}
-        for actual, carpetas, _ in os.walk(project_path, topdown=True):
-            if actual not in nodos:
-                continue
-            carpetas.sort()
-            for nombre in carpetas:
-                completa = os.path.join(actual, nombre)
-                nodo = arbol.insert(nodos[actual], tk.END, text="  " + nombre, image=dibujo)
-                rutas[nodo], nodos[completa] = completa, nodo
+        rutas, sin_abrir = {raiz: project_path}, {}
+
+        def carpetas_de(ruta):
+            return sorted(next(os.walk(ruta), (ruta, [], []))[1])
+
+        def completar(nodo):
+            for nombre in carpetas_de(rutas[nodo]):
+                completa = os.path.join(rutas[nodo], nombre)
+                nuevo = arbol.insert(nodo, tk.END, text="  " + nombre, image=dibujo)
+                rutas[nuevo] = completa
+                # Se lee recién al abrirla: un proyecto con node_modules tiene decenas de miles. El renglón de relleno
+                # es para que se vea la punta que dice que adentro hay más.
+                if not os.path.islink(completa) and carpetas_de(completa):
+                    sin_abrir[nuevo] = arbol.insert(nuevo, tk.END)
+
+        def abrir_rama(_):
+            relleno = sin_abrir.pop(arbol.focus(), None)
+            if relleno:
+                arbol.delete(relleno)
+                completar(arbol.focus())
+        completar(raiz)
+        arbol.bind("<<TreeviewOpen>>", abrir_rama)
 
         def aceptar(_=None):
             elegida = arbol.focus()

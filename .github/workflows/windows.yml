@@ -103,3 +103,35 @@ jobs:
           name: capturas-${{ matrix.escala }}
           path: capturas
           retention-days: 7
+
+  rendimiento:
+    name: Rendimiento, antes y después
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: github.base_ref
+        with:
+          ref: ${{ github.base_ref }}
+          path: antes
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt
+      - name: Medir las dos copias en la misma máquina
+        shell: bash
+        run: |
+          set -e
+          for vuelta in 1 2; do
+            python tools/medir_rendimiento.py --datos "$RUNNER_TEMP/datos" --json despues.json
+            if [ -d antes ]; then
+              python tools/medir_rendimiento.py --codigo antes --datos "$RUNNER_TEMP/datos" --json antes.json
+            fi
+          done
+          if [ -d antes ]; then
+            python tools/medir_rendimiento.py --comparar antes.json despues.json | tee -a "$GITHUB_STEP_SUMMARY"
+          fi

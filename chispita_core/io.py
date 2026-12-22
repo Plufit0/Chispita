@@ -2,7 +2,6 @@ import os
 import re
 import subprocess
 import shutil
-import difflib
 
 from chispita_core.utils import borrar_carpeta, correr, es_intocable
 
@@ -81,6 +80,21 @@ def reemplazar_texto(crudo, viejo, nuevo):
     return crudo[:m.start()] + nuevo + crudo[m.end():]
 
 
+def _mas_parecida(buscada, lineas, minimo=0.75):
+    """Lo mismo que difflib.get_close_matches(buscada, lineas, n=1), pero cada parecida que encuentra sube la vara de
+    las que siguen: en un archivo largo se comparan a fondo muchas menos."""
+    from difflib import SequenceMatcher
+    s, mejor = SequenceMatcher(), None
+    s.set_seq2(buscada)
+    for linea in lineas:
+        s.set_seq1(linea)
+        if s.real_quick_ratio() >= minimo and s.quick_ratio() >= minimo:
+            parecido = s.ratio()
+            if parecido >= minimo and (mejor is None or (parecido, linea) > mejor):
+                mejor, minimo = (parecido, linea), parecido
+    return mejor and mejor[1]
+
+
 def fragmento_parecido(contenido, buscado, max_lineas=20):
     """
     Cuando el bloque OLD no coincide, muestra lo que el archivo tiene DE VERDAD
@@ -91,12 +105,12 @@ def fragmento_parecido(contenido, buscado, max_lineas=20):
     pedidas = [l.strip() for l in buscado.split('\n') if l.strip()]
     if not pedidas:
         return ''
-    puntaje = {}
+    puntaje, distintas = {}, set(limpias)
     for i, p in enumerate(pedidas[:40]):
         exactas = [j for j, l in enumerate(limpias) if l == p] if len(p) > 3 else []
         if not exactas and i < 5 and len(limpias) < 20000:
-            cerca = difflib.get_close_matches(p, set(limpias), n=1, cutoff=0.75)
-            exactas = [limpias.index(cerca[0])] if cerca else []
+            cerca = _mas_parecida(p, distintas)
+            exactas = [limpias.index(cerca)] if cerca is not None else []
         for j in exactas:
             puntaje[max(0, j - i)] = puntaje.get(max(0, j - i), 0) + 1
     if not puntaje:

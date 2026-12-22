@@ -302,9 +302,10 @@ def dialogos(f):
         arbol = next(adentro(d, 'Treeview'))
         raiz, = arbol.get_children('')
         arte = next(n for n in arbol.get_children(raiz) if arbol.item(n, 'text').strip() == 'arte')
-        arbol.item(arte, open=True)
         arbol.selection_set(arte)
         arbol.focus(arte)
+        arbol.event_generate('<<TreeviewOpen>>')      # lo de adentro se lee recién al abrirla
+        arbol.item(arte, open=True)
     f.dialogo('10_elegir_carpeta', lambda: app._dialogo_carpeta(f.real), elegir_arte)
 
     historia = motor_io.get_git_history

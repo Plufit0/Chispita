@@ -26,7 +26,7 @@ from collections import Counter, OrderedDict
 
 from chispita_core.i18n import translator
 from chispita_core.ops import human_size
-from chispita_core.utils import correr
+from chispita_core.utils import a_la_vez, correr
 
 
 def _t(clave, **kw):
@@ -87,17 +87,6 @@ def _ignorado(rel, es_dir, reglas):
     return ignorar
 
 
-def raiz_git(ruta):
-    """Devuelve la raíz del repo git que contiene 'ruta', o None."""
-    try:
-        out = correr(['git', 'rev-parse', '--show-toplevel'], cwd=ruta,
-                             capture_output=True, text=True, encoding='utf-8',
-                             errors='replace')
-        return out.stdout.strip() if out.returncode == 0 else None
-    except OSError:
-        return None
-
-
 def listar_archivos(raiz):
     """
     Rutas relativas (con '/') de los archivos útiles bajo 'raiz', ordenadas.
@@ -105,19 +94,18 @@ def listar_archivos(raiz):
     todos los .gitignore). Si no, se recorre con las reglas de _leer_gitignore.
     """
     raiz = os.path.abspath(raiz)
-    if raiz_git(raiz):
-        try:
-            out = correr(
-                ['git', '-c', 'core.quotepath=off', 'ls-files', '--cached', '--others',
-                 '--exclude-standard', '-z'],
-                cwd=raiz, capture_output=True)
-            if out.returncode == 0:
-                rels = [p for p in out.stdout.decode('utf-8', errors='replace').split('\0') if p]
-                return sorted(r for r in set(rels)
-                              if os.path.isfile(os.path.join(raiz, r))
-                              and not (set(r.split('/')[:-1]) & IGNORAR_CARPETAS))
-        except OSError:
-            pass
+    try:
+        out = correr(
+            ['git', '-c', 'core.quotepath=off', 'ls-files', '--cached', '--others',
+             '--exclude-standard', '-z'],
+            cwd=raiz, capture_output=True)
+        if out.returncode == 0:         # si no es un repo, git falla
+            rels = [p for p in out.stdout.decode('utf-8', errors='replace').split('\0') if p]
+            return sorted(r for r in set(rels)
+                          if os.path.isfile(os.path.join(raiz, r))
+                          and not (set(r.split('/')[:-1]) & IGNORAR_CARPETAS))
+    except OSError:
+        pass
     reglas = _leer_gitignore(raiz)
     res = []
     for r, ds, fs in os.walk(raiz):
@@ -167,6 +155,21 @@ def es_texto(ruta):
 def _leer(ruta):
     with open(ruta, encoding='utf-8', errors='replace') as f:
         return f.read()
+
+
+def _leer_texto(ruta):
+    """es_texto y _leer abriendo el archivo una sola vez: None si no es de texto o no se puede leer."""
+    try:
+        with open(ruta, 'rb') as f:
+            if os.fstat(f.fileno()).st_size > MAX_BYTES_TEXTO:
+                return None
+            datos = f.read(8192)
+            if b'\0' in datos:
+                return None
+            datos += f.read()
+    except OSError:
+        return None
+    return datos.decode('utf-8', errors='replace').replace('\r\n', '\n').replace('\r', '\n')
 
 
 def _q(nombre):
@@ -426,10 +429,9 @@ def _mapa_tscn(texto):
     return cab, _agrupar_repetidos(nodos)
 
 
-def _mapa_archivo(ruta_abs):
+def _mapa_archivo(ruta_abs, texto):
     """Devuelve (cantidad de líneas, texto extra para la cabecera, definiciones)."""
     ext = os.path.splitext(ruta_abs)[1].lower()
-    texto = _leer(ruta_abs)
     n_lineas = texto.count('\n') + (0 if texto.endswith('\n') or not texto else 1)
     cab, items = '', []
     if ext == '.py':
@@ -489,14 +491,16 @@ def mapa(ruta='.', solo=None, excluir=None, max_por_archivo=60, max_lineas=600):
     cortados = []
     for a in archivos:
         abs_ = os.path.join(raiz, a)
-        if not es_texto(abs_):
-            continue
         if len(lineas) > max_lineas:
-            cortados.append(a)
+            if es_texto(abs_):
+                cortados.append(a)
+            continue
+        texto = _leer_texto(abs_)
+        if texto is None:
             continue
         try:
-            n, cab, items = _mapa_archivo(abs_)
-        except (OSError, RecursionError):
+            n, cab, items = _mapa_archivo(abs_, texto)
+        except RecursionError:
             continue
         if not items and not cab:
             vacios.append(f"{_q(a)} {n}")
@@ -543,12 +547,10 @@ def buscar(patron, ruta='.', solo=None, excluir=None, max_por_archivo=15, max_to
     mostradas = 0
     for a in archivos:
         abs_ = os.path.join(raiz, a)
-        if not es_texto(abs_):
+        texto = _leer_texto(abs_)
+        if texto is None:
             continue
-        try:
-            lineas = _leer(abs_).split('\n')
-        except OSError:
-            continue
+        lineas = texto.split('\n')
         hits = [i for i, l in enumerate(lineas) if rex.search(l)]
         if not hits:
             continue
@@ -648,12 +650,13 @@ def _git_resumen(raiz):
             r = correr(['git', *args], cwd=raiz, capture_output=True, text=True,
                                encoding='utf-8', errors='replace')
             return r.stdout.strip() if r.returncode == 0 else ''
-        if not g('rev-parse', '--git-dir'):
+        es_repo, rama, ult, estado = a_la_vez(
+            lambda: g('rev-parse', '--git-dir'), lambda: g('branch', '--show-current'),
+            lambda: g('log', '-1', '--format=%h %ad %s', '--date=short'), lambda: g('status', '--porcelain'))
+        if not es_repo:
             return None
-        rama = g('branch', '--show-current') or 'HEAD'
-        ult = g('log', '-1', '--format=%h %ad %s', '--date=short')
-        cambios = len([l for l in g('status', '--porcelain').splitlines() if l.strip()])
-        return f"git: {rama} · {ult[:90]} · " + (_t('h_git_limpio') if cambios == 0
+        cambios = len([l for l in estado.splitlines() if l.strip()])
+        return f"git: {rama or 'HEAD'} · {ult[:90]} · " + (_t('h_git_limpio') if cambios == 0
                                                  else _t('h_git_cambios', n=cambios))
     except OSError:
         return None
@@ -675,7 +678,7 @@ def resumen(ruta='.', lineas_readme=8):
     """Qué es el proyecto, qué tiene, qué pesa y de qué trata, en ~300 tokens."""
     _existe(ruta)
     raiz = os.path.abspath(ruta)
-    archivos = listar_archivos(raiz)
+    archivos, git = a_la_vez(lambda: listar_archivos(raiz), lambda: _git_resumen(raiz))
     tam = {}
     for a in archivos:
         try:
@@ -696,7 +699,6 @@ def resumen(ruta='.', lineas_readme=8):
         c[0] += 1
         c[1] += tam[a]
     lineas = [_cabecera(raiz, _t('h_n_archivos_peso', n=len(archivos), s=human_size(total)))]
-    git = _git_resumen(raiz)
     if git:
         lineas.append(git)
     top_ext = sorted(por_ext.items(), key=lambda kv: -kv[1][0])[:8]

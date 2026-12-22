@@ -3,6 +3,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 
 # En Windows, evita que parpadee una consola negra por cada comando de git.
 SIN_VENTANA = {'creationflags': 0x08000000} if os.name == 'nt' else {}
@@ -16,6 +17,26 @@ def correr(args, **kw):
     """
     kw.setdefault('stdin', subprocess.DEVNULL)
     return subprocess.run(args, **SIN_VENTANA, **kw)
+
+
+def a_la_vez(*tareas):
+    """Hace todas juntas y devuelve sus resultados en orden. Para esperas (git, disco), que si no se suman."""
+    resultados, fallas = [None] * len(tareas), []
+
+    def hacer(i):
+        try:
+            resultados[i] = tareas[i]()
+        except Exception as e:
+            fallas.append(e)
+    hilos = [threading.Thread(target=hacer, args=(i,)) for i in range(1, len(tareas))]
+    for h in hilos:
+        h.start()
+    hacer(0)
+    for h in hilos:
+        h.join()
+    if fallas:
+        raise fallas[0]
+    return resultados
 
 
 def pide_simulacro(valor):

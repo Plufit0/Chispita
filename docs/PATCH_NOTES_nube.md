@@ -27,6 +27,11 @@
 - Si la respuesta de la IA vino cortada, te avisa qué quedó sin hacer.
 - Antes de viajar a otra versión, guarda tu proyecto. Antes guardaba la carpeta equivocada.
 
+**Más liviana**
+- Ya no junta memoria cuando la usás todo el día. Ctrl+Z en el cuadro de comandos sigue, pero se olvida de los textos muy viejos.
+- La ventana no se congela con el historial de git, al volver a la rama principal ni al elegir una carpeta de un proyecto grande.
+- Buscar, el primer vistazo y encontrar repetidos tardan menos.
+
 **Ojo**
 - La lista de archivos ahora saltea lo que tu proyecto ignora en git.
 - Se prueba sola en Windows con cada cambio, incluidos el mouse, el teclado y la pantalla al 150%.

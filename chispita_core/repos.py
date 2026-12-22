@@ -16,13 +16,13 @@ import shutil
 import stat
 import subprocess
 import tempfile
-import urllib.error
-import urllib.request
-import zipfile
 from urllib.parse import quote, unquote, urlparse
 
 from chispita_core.i18n import translator
 from chispita_core.utils import borrar_carpeta, correr
+
+# urllib.request y zipfile se importan recién al bajar un zip: tardan más que todo el resto de Chispita, y este módulo se
+# carga al abrir la ventana y en cada ejecución.
 
 MAX_ZIP = 2 * 1024 ** 3            # descarga máxima
 MAX_DESCOMPRIMIDO = 8 * 1024 ** 3  # contra zips tramposos
@@ -185,6 +185,7 @@ def _clonar(info, destino, rama, historial):
 #  ZIP
 # ==========================================================================
 def _descargar(url, archivo, avance=None):
+    import urllib.request
     if urlparse(url).scheme not in ('https', 'http', 'file'):
         raise ErrorRepo(_t('repo_url_mala', url=url))
     ped = urllib.request.Request(url, headers={'User-Agent': 'Chispita'})
@@ -204,6 +205,7 @@ def _descargar(url, archivo, avance=None):
 
 def descomprimir(archivo_zip, destino):
     """Extrae un zip sin dejar que nada caiga fuera de 'destino'."""
+    import zipfile
     raiz = os.path.realpath(destino)
     with zipfile.ZipFile(archivo_zip) as z:
         miembros = z.infolist()
@@ -224,6 +226,8 @@ def descomprimir(archivo_zip, destino):
 
 
 def _bajar_zip(info, destino, rama, avance):
+    import urllib.error
+    import zipfile
     if rama:
         opciones = [rama]
     elif info['resto']:     # sin git no se puede preguntar: primero todo, después el primer tramo
@@ -307,6 +311,7 @@ def bajar(url, destino=None, rama=None, metodo='auto', historial=False, avance=N
             elif metodo == 'git':
                 raise ErrorRepo(_t('repo_sin_git'))
         if not usado and metodo != 'git':
+            import zipfile
             try:
                 rama = _bajar_zip(info, final, rama, avance) or rama
                 usado = 'zip'
