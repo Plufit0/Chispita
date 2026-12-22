@@ -1,0 +1,54 @@
+diff --git a/chispita_core/i18n.py b/chispita_core/i18n.py
+index b1b2d86..8d7c24d 100644
+--- a/chispita_core/i18n.py
++++ b/chispita_core/i18n.py
+@@ -126,6 +126,7 @@ class Translator:
+             'lang_switch': {'es': 'English', 'en': 'Español'},
+             'status_done': {'es': 'Terminó bien', 'en': 'Done'},
+             'status_export': {'es': 'Resultado listo para copiar o guardar', 'en': 'Result ready to copy or save'},
++            'status_copied': {'es': 'Resultado copiado: ya lo podés pegar', 'en': 'Result copied: ready to paste'},
+             'status_problem': {'es': 'Algo salió mal: mirá la salida', 'en': 'Something went wrong: check the output'},
+             'menu_copy_guide_short': {'es': 'Copiar guía corta para la IA', 'en': 'Copy short AI guide'},
+             'menu_connect_claude': {'es': 'Conectar con Claude Code (copia el comando)', 'en': 'Connect to Claude Code (copies the command)'},
+diff --git a/gui.py b/gui.py
+index 6e86e41..a62542d 100644
+--- a/gui.py
++++ b/gui.py
+@@ -359,7 +359,9 @@ class ChispitaGUI:
+         b = ttk.Button(padre, command=comando, style=estilo)
+         if icono:
+             color = ident.FONDO if estilo.startswith("Principal") else ident.TEXTO
+-            b.config(image=self.tema.icono(icono, color), compound=tk.LEFT)
++            # Con su propio dibujo apagado: si no, tkinter lo muestra punteado.
++            b.config(image=(self.tema.icono(icono, color), "disabled", self.tema.icono(icono, ident.TEXTO_APAGADO)),
++                     compound=tk.LEFT)
+             self._con_texto(b, clave).config(text=" " + self.t(clave))
+         else:
+             self._con_texto(b, clave)
+@@ -438,6 +440,7 @@ class ChispitaGUI:
+         self.btn_run = self._boton(self.btns_frame, 'run_button', self.paste_and_execute, 'ejecutar', "Principal.TButton")
+         self.btn_run.pack(side=tk.LEFT)
+         self.btn_copy = self._boton(self.btns_frame, 'copy_button', self.copy_result, 'copiar')
++        self.btn_copy.state(["disabled"])   # apagado hasta que haya algo para copiar, igual que guardar
+         self.btn_copy.pack(side=tk.LEFT, padx=px(8))
+         self.btn_save_export = self._boton(self.btns_frame, 'save_button', self.save_exports, 'guardar')
+         self.btn_save_export.state(["disabled"])
+@@ -639,7 +642,8 @@ class ChispitaGUI:
+                     self._hay_resultado = True
+                     self.log_output(self.translator.get('log_export_ready'))
+                     self.btn_save_export.state(["!disabled"])
+-                    # Contorno de acento, quieto: marca dónde está lo que se esperaba.
++                    # Contorno de acento, quieto: marca dónde está lo que se esperaba. No cambia de texto ni de tamaño.
++                    self.btn_copy.state(["!disabled"])
+                     self.btn_copy.config(style="Destacado.TButton")
+             except Exception as e:
+                 self.log_output(f"{self.translator.get('log_export_read_temp_error')} {e}")
+@@ -651,6 +655,8 @@ class ChispitaGUI:
+             self.root.clipboard_clear()
+             self.root.clipboard_append(combined_text)
+             self.log_output(self.translator.get('log_mass_copy'))
++            if not self.is_running:
++                self._estado('status_copied', 'tilde', ident.BIEN)
+         elif self.last_export:
+             self.root.clipboard_clear()
+             self.root.clipboard_append(self.last_export)
