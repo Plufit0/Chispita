@@ -231,7 +231,7 @@ class ChispitaGUI:
             if not d.ventana.winfo_exists():
                 return
             if not estado_pip.get('done'):
-                d.ventana.after(300, poll)
+                self.root.after(300, poll)
                 return
             importlib.invalidate_caches()
             aun_faltan = detectar_faltantes(BASE)
@@ -241,7 +241,8 @@ class ChispitaGUI:
                 paso.mostrar('bien')
                 estado.config(text=re.sub(r'^\[\w+\]\s*', '', self.t('req_install_ok')), foreground=ident.BIEN)
                 self.log_output(self.t('req_install_ok'))
-                d.ventana.after(1400, d.cerrar)
+                # Con el reloj de la ventana principal: si esta se cierra antes, tkinter le daba el suyo a otro diálogo
+                self.root.after(1400, lambda: d.ventana.winfo_exists() and d.cerrar())
             else:
                 paso.mostrar('problema')
                 texto = f"{self.t('req_install_partial')} {', '.join(aun_faltan)}"
@@ -259,7 +260,7 @@ class ChispitaGUI:
             self.log_output(self.t('req_log_installing'))
             estado_pip.clear()
             threading.Thread(target=worker, daemon=True).start()
-            d.ventana.after(300, poll)
+            self.root.after(300, poll)
 
         btn_instalar = d.boton(self.t('req_install'), instalar, principal=True)
         btn_ignorar = d.boton(self.t('req_ignore'), d.cerrar)

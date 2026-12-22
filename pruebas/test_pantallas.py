@@ -399,6 +399,10 @@ def test_requerimientos(abrir, monkeypatch, sale_bien):
     texto, apagado = dicho[0]
     assert apagado is sale_bien
     assert (translator.get('req_install_ok').split('] ')[-1] if sale_bien else translator.get('req_install_partial')) in texto
+    # Cerrada antes de que se cierre sola, no deja un temporizador suelto: a veces le cerraba el diálogo siguiente
+    tcl = app.root.tk
+    turnos = [str(tcl.splitlist(tcl.call('after', 'info', t))[0]) for t in tcl.splitlist(tcl.call('after', 'info'))]
+    assert [t for t in turnos if t[0].isdigit() and not tcl.call('info', 'commands', t.split()[0])] == []
 
 
 def test_no_quedan_ventanas_viejas_del_sistema():
