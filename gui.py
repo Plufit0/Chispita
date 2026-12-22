@@ -936,6 +936,8 @@ class ChispitaGUI:
         btn_viajar.state(["disabled"])      # hasta elegir a cuál
         d.boton(self.t('btn_close'), d.cerrar)
         lista.elegible(lambda i: btn_viajar.state(["!disabled"]))
+        # Sin nada elegido, Fin marcaba la primera
+        lista.texto.bind("<End>", lambda e: lista.elegir(len(versiones) - 1))
         lista.filas([(v["msg"], "   ".join(filter(None, (v["refs"], v["date"], v["hash"])))) for v in versiones])
         if not versiones:
             ttk.Label(d.cuerpo, text=self.t('git_history_empty'), style="Campo.EnTarjeta.TLabel").place(
@@ -952,10 +954,25 @@ class ChispitaGUI:
         if folder:
             self._mandar("EXPORT_FOLDER", folder)
 
+    def _puntas_del_arbol(self):
+        """En Windows (Tk 8.6.15) el estado "user1", carpeta abierta, nunca se cumple y todas se dibujaban cerradas.
+        Preguntado al revés anda en todos. Va acá porque identidad.py es el mismo archivo en las dos herramientas."""
+        px, tema, estilo = self.tema.px, self.tema, ttk.Style(self.root)
+        if "Chispita.punta" in estilo.element_names():
+            return
+        self._sin_punta = tk.PhotoImage(master=self.root, width=px(16), height=px(16))
+        estilo.element_create("Chispita.punta", "image", tema.icono("desplegar", ident.TEXTO_2, 16),
+                              ("user2", self._sin_punta), ("!user1", tema.icono("rama_cerrada", ident.TEXTO_2, 16)),
+                              sticky="w", width=px(22))
+        estilo.layout("Carpetas.Treeview.Item", [("Treeitem.padding", {"sticky": "nsew", "children": [
+            ("Chispita.punta", {"side": "left", "sticky": ""}), ("Treeitem.image", {"side": "left", "sticky": ""}),
+            ("Treeitem.text", {"side": "left", "sticky": ""})]})])
+
     def _dialogo_carpeta(self, project_path):
         """El árbol de carpetas del proyecto. Devuelve la elegida como "res://…", o None."""
         px = self.tema.px
         d = self.tema.dialogo(self.t('dialog_export_folder_title'), 460, alto=560, margen=16)
+        self._puntas_del_arbol()
         arbol = ttk.Treeview(d.cuerpo, selectmode="browse", show="tree", style="Carpetas.Treeview")
         barra = ttk.Scrollbar(d.cuerpo, orient="vertical", command=arbol.yview)
         barra.pack(side=tk.RIGHT, fill=tk.Y, padx=(px(8), 0))

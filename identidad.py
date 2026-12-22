@@ -453,11 +453,10 @@ class Tema:
         e.configure("Treeview", background=SUPERFICIE, fieldbackground=SUPERFICIE, foreground=TEXTO, borderwidth=0,
                     rowheight=px(32), relief="flat")
         e.layout("Treeview", [("Treeview.treearea", {"sticky": "nsew"})])
-        # Puntas de la familia en vez de los triangulitos; "user2" es la que no tiene nada adentro y "user1", la abierta.
-        # En Windows preguntar por "user1" nunca da que sí (Tk 8.6.15); por "!user1" anda en todos.
-        e.element_create("Hermanas.punta", "image", self.icono("desplegar", TEXTO_2, 16),
+        # Puntas de la familia en vez de los triangulitos; "user2" es la que no tiene nada adentro
+        e.element_create("Hermanas.punta", "image", self.icono("rama_cerrada", TEXTO_2, 16),
                          ("user2", self._foto(("vacio", 16), lambda: Lienzo(px(16)))),
-                         ("!user1", self.icono("rama_cerrada", TEXTO_2, 16)), sticky="w", width=px(22))
+                         ("user1", self.icono("desplegar", TEXTO_2, 16)), sticky="w", width=px(22))
         e.layout("Item", [("Treeitem.padding", {"sticky": "nsew", "children": [
             ("Hermanas.punta", {"side": "left", "sticky": ""}), ("Treeitem.image", {"side": "left", "sticky": ""}),
             ("Treeitem.text", {"side": "left", "sticky": ""})]})])

@@ -305,8 +305,12 @@ def test_elegir_carpeta(abrir, proyecto):
     assert con(app.root, lambda: app._dialogo_carpeta(str(proyecto)), lambda d: tecla(d, 'Escape')) is None
 
 
-def test_viajar_a_una_version(abrir, repo_origen, monkeypatch):
+@pytest.mark.parametrize('mas_nueva_arriba', [True, False])
+def test_viajar_a_una_version(abrir, repo_origen, monkeypatch, mas_nueva_arriba):
     git('checkout', '-q', 'nube/arreglo', cwd=repo_origen)
+    # La fecha decide el orden de la lista: con la elegida abajo y con la elegida arriba
+    monkeypatch.setenv('GIT_COMMITTER_DATE', '2030-01-01T00:00:00' if mas_nueva_arriba else '2020-01-01T00:00:00')
+    git('commit', '-q', '--amend', '--no-edit', cwd=repo_origen)
     app = abrir()
     monkeypatch.chdir(repo_origen)
     viaje = translator.get('git_btn_travel')
@@ -316,8 +320,9 @@ def test_viajar_a_una_version(abrir, repo_origen, monkeypatch):
         texto = next(adentro(d, 'Text')).get('1.0', 'end')
         assert re.search(r'^dos\n.*nube/arreglo.*\d{4}-\d\d-\d\d', texto, re.M), texto
         estados.append(boton(d, viaje).instate(['disabled']))
-        renglones = [r for r in texto.split('\n') if r in ('uno', 'dos')]      # son del mismo segundo: el orden varía
-        tecla(next(adentro(d, 'Text')), 'Home' if renglones[0] == 'uno' else 'End')
+        renglones = [r for r in texto.split('\n') if r in ('uno', 'dos')]
+        assert renglones == (['dos', 'uno'] if mas_nueva_arriba else ['uno', 'dos'])
+        tecla(next(adentro(d, 'Text')), 'End' if mas_nueva_arriba else 'Home')
         estados.append(boton(d, viaje).instate(['disabled']))
         d.after(10, boton(d, viaje).invoke)
 

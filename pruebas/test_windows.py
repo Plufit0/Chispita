@@ -196,7 +196,9 @@ def test_carpeta_abierta_y_cerrada_se_dibujan_distinto(abrir):     # noqa: F811
     from tkinter import ttk
 
     from PIL import ImageGrab
-    raiz = abrir().root
+    app = abrir()
+    raiz = app.root
+    app._puntas_del_arbol()
     arbol = ttk.Treeview(raiz, show='tree', style='Carpetas.Treeview')
     arbol.place(x=0, y=0, width=300, height=300)
     arbol.tkraise()
