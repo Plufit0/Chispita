@@ -92,7 +92,7 @@ def test_un_archivo_por_la_mitad_no_borra_el_resto(p, capsys, omision):
 def test_un_archivo_entero_se_guarda(p, texto):
     res = aplicar(crear('app.py', texto))
     assert res['bien'], res['informe']
-    assert (p / 'app.py').read_text() == texto
+    assert (p / 'app.py').read_text(encoding='utf-8') == texto
 
 
 def test_un_archivo_nuevo_puede_tener_puntos(p):

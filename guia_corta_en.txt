@@ -18,7 +18,9 @@ print("hello")
 RULES
 - Command names stay in Spanish: CREAR creates, ELIMINAR deletes.
 - Every command closes with <<<END>>>. Inside the block, no explanations and no other ```.
+- The command line stands alone and exact: no numbering, nothing added.
 - CREAR takes the complete file (creates or overwrites). Never "... rest unchanged".
+- ELIMINAR deletes everything it names: it takes no filters and no extra lines.
 - OLD: whole lines copied exactly from the file, with their indentation, appearing only once. If you have not seen the file, ask for it first.
 - Changes in the same area: a single OLD/NEW.
 - Paths relative to the project, with /.
@@ -32,7 +34,7 @@ EXPORT_SEARCH:. with the body "pattern: regex"
 TIDY THE PC (absolute paths)
 EXPORT_SIZES, EXPORT_DUPLICATES or EXPORT_INVENTORY:folder, with "format: compact"
 BATCH_MOVE (no path): lines "source -> folder/". TRASH (no path): one path per line, goes to the recycle bin. BATCH_RENAME:folder with "pattern: regex" and "template: {1}".
-"base: C:/folder" shortens paths. Filters: only, exclude, depth, top, min_size: 50MB, older_than: 6m.
+"base: C:/folder" shortens the paths of BATCH_MOVE and TRASH. Filters, only in EXPORT, BATCH_RENAME and TRASH:folder: only, exclude, depth, min_size: 50MB, older_than: 6m. "top: 20", only in EXPORT.
 Send it first with "dry_run: true" and wait for the result. For more than 100 files, "confirm: true".
 
 OTHER: GIT_COMMIT:message | DOWNLOAD_REPO:url with "dest: folder"

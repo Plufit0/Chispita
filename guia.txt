@@ -11,7 +11,7 @@ cuerpo
 <<<END>>>
 ```
 
-Las explicaciones van afuera del bloque. Adentro no uses otros ```.
+Las explicaciones van afuera del bloque. Adentro no uses otros ```. El renglón del comando va solo y escrito tal cual: sin numerarlo, sin agregarle nada después y con los dos puntos. Si uno no se entiende, no se ejecuta ninguno.
 
 CAMBIAR ARCHIVOS (rutas relativas a la carpeta del proyecto, con /; en Godot también sirve res://)
 
@@ -40,7 +40,7 @@ def saludar(nombre, formal=False):
 - Si dos cambios tocan la misma zona, van en un solo par OLD/NEW.
 - Ante la duda, reescribí el archivo entero con CREAR.
 
-ELIMINAR: borra un archivo o una carpeta del proyecto.
+ELIMINAR: borra un archivo o una carpeta del proyecto, entera. No lleva filtros ni renglones en el cuerpo: para borrar solo algunos archivos de una carpeta, un ELIMINAR por cada uno o TRASH con filtros.
 
 ---ELIMINAR:src/modulo_viejo.py---
 <<<END>>>
@@ -48,6 +48,8 @@ ELIMINAR: borra un archivo o una carpeta del proyecto.
 TODO O NADA: si un cambio de la respuesta no se puede hacer, no se hace ninguno. Mandá de nuevo todos los comandos, corregidos.
 
 LÍMITES: CREAR, REPLACE_BLOCK y ELIMINAR no tocan nada fuera de la carpeta del proyecto ni adentro de .git.
+
+No borres en la misma respuesta una carpeta donde acabás de crear o mover algo: borrá primero.
 
 MARCAS LITERALES: si el contenido de un archivo tiene que incluir <<<END>>>, <<<OLD>>>, <<<NEW>>> o un renglón como ---CREAR:x---, ponele una barra adelante: \<<<END>>>.
 
@@ -73,7 +75,7 @@ EXPORT_SIZES:carpeta -> cuánto pesa cada subcarpeta. Buen primer vistazo.
 EXPORT_INVENTORY:carpeta -> ruta, tamaño y fecha de cada archivo, sin el contenido.
 EXPORT_DUPLICATES:carpeta -> repetidos por contenido, o por nombre y tamaño con by: name. Desde 1 MB salvo que indiques min_size.
 BATCH_MOVE -> renglones "origen -> destino"; si el destino termina en / conserva el nombre. Con BATCH_MOVE:destino, una ruta de origen por renglón. Nunca pisa.
-BATCH_RENAME:carpeta -> pattern (los grupos entre paréntesis son {1}, {2}...) y template.
+BATCH_RENAME:carpeta -> pattern (tiene que cubrir el nombre entero, con la extensión; los grupos entre paréntesis son {1}, {2}...) y template.
 TRASH -> a la papelera: TRASH:ruta, una ruta por renglón, o TRASH:carpeta con filtros. Para archivos personales usá siempre este y no ELIMINAR.
 
 ---EXPORT_INVENTORY:C:/Users/usuario/Downloads---
@@ -102,9 +104,9 @@ older_than: 1y
 
 REGLA DE ORO: antes de mover, renombrar o tirar muchos archivos, mandá lo mismo con dry_run: true, esperá que el usuario lo revise y recién ahí mandá la versión real.
 
-MODIFICADORES (renglones "clave: valor" en el cuerpo)
-Filtrar: exclude y only (*.tmp, node_modules), depth, include_hidden, follow_junctions, min_size y max_size (KB, MB, GB), older_than y newer_than (d, w, m, y), by (mtime, atime o ctime).
-Mostrar: format (text, csv, json o compact, el más corto), sort ("size desc", "mtime asc", "name"), top, group_by: extension, output_to: archivo (queda en exports/).
+MODIFICADORES (renglones "clave: valor" en el cuerpo). Uno que el comando no usa frena todo, porque sin él haría otra cosa
+Filtrar (EXPORT_INVENTORY, EXPORT_SIZES, EXPORT_DUPLICATES, BATCH_RENAME y TRASH:carpeta; nunca en ELIMINAR ni BATCH_MOVE): exclude y only (*.tmp, node_modules), depth, include_hidden, follow_junctions, min_size y max_size (KB, MB, GB), older_than y newer_than (d, w, m, y), by (mtime, atime o ctime).
+Mostrar (solo los EXPORT de ordenar la PC): format (text, csv, json o compact, el más corto), sort ("size desc", "mtime asc", "name"), top, group_by: extension, output_to: archivo (queda en exports/).
 Rutas: base, para escribir las demás relativas a esa carpeta (BATCH_MOVE y TRASH).
 Repetidos: hash_algo (md5, sha1, sha256), hash_sample: true (mira solo el principio y el final).
 Seguridad: dry_run: true (muestra qué haría), max_affected (tope de archivos, 100 si no se indica), confirm: true (pasar el tope).
