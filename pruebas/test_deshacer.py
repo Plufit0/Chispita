@@ -8,7 +8,7 @@ import pytest
 from conftest import RAIZ, git
 
 import chispita
-from chispita_core import acciones, deshacer, io as motor_io
+from chispita_core import acciones, deshacer, io as motor_io, simulacro
 from chispita_core.i18n import translator
 from chispita_core.utils import motivo_prohibido
 from test_respuestas import APP, FIN, aplicar, cambio, como_esta, crear, proyecto  # noqa: F401
@@ -195,7 +195,7 @@ def test_archivo_abierto_por_otro_programa(proyecto, monkeypatch):  # noqa: F811
         def ocupado(ruta):
             if ruta.endswith('app.py'):
                 raise PermissionError(13, 'Permission denied')
-        monkeypatch.setattr(chispita, 'revisar_que_se_pueda_escribir', ocupado)
+        monkeypatch.setattr(simulacro, 'revisar_que_se_pueda_escribir', ocupado)
     try:
         res = aplicar(crear() + cambio('"Hola "', '"Chau "'))
     finally:

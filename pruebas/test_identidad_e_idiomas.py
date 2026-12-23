@@ -69,6 +69,7 @@ def test_la_ventana_abre_ejecuta_y_cambia_de_idioma(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'gui_config.json').write_text('{"language": "es"}')
     import gui
+    monkeypatch.setattr(gui, 'DATOS', str(tmp_path))
     monkeypatch.setattr(gui, 'detectar_faltantes', lambda base: [])
     app = gui.ChispitaGUI(raiz)
     raiz.update()

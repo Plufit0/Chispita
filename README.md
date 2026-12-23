@@ -21,10 +21,13 @@ Chispita is a desktop tool that carries what an AI writes (ChatGPT, Claude, Gemi
 
 - **It is all or nothing.** If one change in the answer cannot be made, none is made and no file is left halfway.
 - **It tells you why in plain words**, and **Copy result** leaves the explanation ready to paste to the AI, so it can correct itself.
-- **Menu > Undo the last change** puts the files back as they were, with or without git. It keeps the last 20 runs of each project. What was sent to the Recycle Bin is recovered from there.
+- **Menu > Undo the last change** puts the files back as they were, with or without git. It keeps the last 20 runs of each project, in `.chispita/deshacer` inside your user folder (`C:\Users\you\.chispita\deshacer`). What was sent to the Recycle Bin is recovered from there.
+- **It never says it went well if it did not do exactly what was asked.** A misspelled command, a file sent halfway or an option that command does not use stop everything, with nothing touched.
 - **`CREAR`, `REPLACE_BLOCK` and `ELIMINAR` never leave the folder you chose**, and never write inside `.git`. The PC tidying commands do work on other folders.
 
 ![When something fails, it says why and changes nothing](docs/capturas/problema.png)
+
+**It saves versions on its own.** If you have [git](https://git-scm.com/), after each change Chispita saves a version of the project in that same folder and says so in the output; if the folder had no git, it starts it. Nothing is uploaded anywhere. New files that usually hold keys (`.env`, `.pem`, `credentials.json`…) or weigh more than 50 MB are left out, and it says which. With an unfinished branch merge it does not save, so as not to close it for you. They are in **Menu > Version history**.
 
 It also puts up with what chats do to the text: code fences in the middle, curly quotes, shifted indentation, long dashes, explanations between commands. When there is a doubt, it stops and asks instead of guessing.
 
@@ -110,12 +113,15 @@ Chispita lleva a los archivos de tu PC lo que escribe una IA (ChatGPT, Claude, G
 
 - **Es todo o nada.** Si un cambio de la respuesta no se puede hacer, no se hace ninguno y ningún archivo queda a medias.
 - **Te dice por qué, en palabras simples**, y **Copiar resultado** deja la explicación lista para pegársela a la IA y que se corrija.
-- **Menú > Deshacer lo último** deja los archivos como estaban, tengas git o no. Guarda las últimas 20 ejecuciones de cada proyecto. Lo que se mandó a la papelera se recupera desde ahí.
+- **Menú > Deshacer lo último** deja los archivos como estaban, tengas git o no. Guarda las últimas 20 ejecuciones de cada proyecto, en `.chispita/deshacer` adentro de tu carpeta de usuario (`C:\Users\vos\.chispita\deshacer`). Lo que se mandó a la papelera se recupera desde ahí.
+- **Nunca dice que salió bien si no hizo exactamente lo pedido.** Un comando mal escrito, un archivo mandado por la mitad o una opción que ese comando no usa frenan todo, sin tocar nada.
 - **`CREAR`, `REPLACE_BLOCK` y `ELIMINAR` nunca salen de la carpeta que elegiste** ni escriben adentro de `.git`. Los comandos de ordenar la PC sí trabajan en otras carpetas.
 
 ![Cuando algo falla, dice por qué y no cambia nada](docs/capturas/problema.png)
 
 <img src="docs/capturas/deshacer.png" width="460" alt="Deshacer lo último">
+
+**Guarda versiones sola.** Si tenés [git](https://git-scm.com/), después de cada cambio Chispita guarda una versión del proyecto en esa misma carpeta y lo dice en la salida; si la carpeta no tenía git, lo empieza. No sube nada a ningún lado. Los archivos nuevos que suelen tener claves (`.env`, `.pem`, `credentials.json`…) o que pesan más de 50 MB quedan afuera, y dice cuáles. Con una unión de ramas a medio resolver no guarda, para no cerrártela. Están en **Menú > Historial de versiones**.
 
 También aguanta lo que los chats le hacen al texto: marcas de código en el medio, comillas tipográficas, sangrías corridas, rayas largas, explicaciones entre comandos. Si hay una duda, frena y avisa en vez de adivinar.
 

@@ -1,5 +1,38 @@
 # Novedades de Chispita 2.2
 
+**Ya no dice que salió bien si no hizo lo que pediste**
+- Si la IA manda un archivo por la mitad ("# ...", "aquí va el código existente"), frena. Antes borraba el resto y decía "completado".
+- Si la IA pide "borrá solo los .tmp" con el comando equivocado, frena. Antes borraba la carpeta entera.
+- Si un comando viene mal escrito, lo entiende cuando es claro; si no, frena todo. Antes se lo salteaba y hacía los demás.
+- Si a un comando le falta el cierre, el que sigue ya no termina escrito adentro de tu archivo.
+- El tilde verde aparece solo cuando el programa terminó y confirmó que los archivos quedaron como se pidió. Si se corta a la mitad, es un error y te ofrece deshacer.
+- Si había que mover algo y no se pudo, no borra la carpeta de donde salía, ni cambia el código que contaba con eso.
+- Si la IA quiso cuidar archivos ("menos los .pdf") y lo escribió mal, frena. Antes se los llevaba a la papelera.
+- Un ensayo mal escrito frena. Antes se hacía de verdad.
+- Si la IA nombra un archivo para decir que no lo va a borrar, no lo borra.
+- Cambiar "80" ya no rompe un "8080", y cambiar un renglón por varios respeta la sangría.
+- Dos Chispita a la vez se esperan: antes una pisaba el cambio de la otra.
+
+**Copiar resultado**
+- Anda también con los ensayos, y nunca copia lo de antes ni lo de otro proyecto.
+- "Guardar resultado" dice en qué carpeta lo dejó.
+
+**Versiones y deshacer**
+- Te cuenta cada vez que guarda una versión sola. No guarda claves ni archivos enormes, y dice cuáles dejó afuera.
+- Si le ponés nombre a una versión, el nombre queda siempre. Podés usar espacios y acentos.
+- Al volver a la rama principal te dice dónde quedó lo del día.
+- "Ir a esta versión" primero te pide el nombre: si te arrepentís, no tocó nada.
+- Deshacer guarda una copia de lo que agregaste después, también si el archivo cambió de lugar.
+- Si algo no entró en la versión guardada, te lo dice.
+- "Deshacer lo último" después de mandar algo a la papelera te avisa. Antes deshacía otra cosa.
+- Si deshacés algo, podés volver a pegarlo sin que pregunte.
+
+**Para usarla**
+- El nombre del proyecto se ve siempre, aunque la ruta sea larga.
+- Una lectura larga se puede cancelar.
+- Recuerda tus proyectos la abras desde donde la abras, y arranca aunque no pueda escribir en su carpeta.
+- Si no puede instalar algo que falta, te dice por qué.
+
 **Nada a medias, y se puede volver atrás**
 - Si un cambio de la respuesta no se puede hacer, no se hace ninguno. Antes quedaban algunos sí y otros no.
 - Menú > Deshacer lo último, con o sin git. Te muestra qué va a pasar antes de hacerlo, y si después tocaste algo a mano te guarda una copia.
@@ -40,7 +73,7 @@
 - El simulacro no toca nada, lo escriba como lo escriba la IA, y dice lo mismo que va a pasar de verdad.
 - Reemplazar un texto cambia solo ese texto, sin tocar el resto del archivo.
 - Si la respuesta de la IA vino cortada, te avisa y no hace nada.
-- Antes de viajar a otra versión, guarda tu proyecto. Antes guardaba la carpeta equivocada.
+- Antes de ir a otra versión, guarda tu proyecto. Antes guardaba la carpeta equivocada.
 
 **Más liviana**
 - Ya no junta memoria cuando la usás todo el día. Ctrl+Z en el cuadro de comandos sigue, pero se olvida de los textos muy viejos.

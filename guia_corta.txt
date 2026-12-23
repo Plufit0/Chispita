@@ -17,7 +17,9 @@ print("hola")
 ```
 REGLAS
 - Cada comando cierra con <<<END>>>. Adentro del bloque, ni explicaciones ni otros ```.
+- El renglón del comando va solo y tal cual, sin numerarlo ni agregarle nada.
 - CREAR lleva el archivo completo (crea o pisa). Nunca "... el resto queda igual".
+- ELIMINAR borra entero lo que nombra: no lleva filtros ni renglones.
 - OLD: renglones enteros copiados tal cual del archivo, con su sangría, y que aparezcan una sola vez. Si no viste el archivo, pedilo antes.
 - Cambios en la misma zona: un solo OLD/NEW.
 - Rutas relativas al proyecto, con /.
@@ -31,7 +33,7 @@ EXPORT_SEARCH:. con el cuerpo "pattern: regex"
 ORDENAR LA PC (rutas absolutas)
 EXPORT_SIZES, EXPORT_DUPLICATES o EXPORT_INVENTORY:carpeta, con "format: compact"
 BATCH_MOVE (sin ruta): renglones "origen -> carpeta/". TRASH (sin ruta): una ruta por renglón, va a la papelera. BATCH_RENAME:carpeta con "pattern: regex" y "template: {1}".
-"base: C:/carpeta" acorta las rutas. Filtros: only, exclude, depth, top, min_size: 50MB, older_than: 6m.
+"base: C:/carpeta" acorta las rutas de BATCH_MOVE y TRASH. Filtros, solo en EXPORT, BATCH_RENAME y TRASH:carpeta: only, exclude, depth, min_size: 50MB, older_than: 6m. "top: 20", solo en EXPORT.
 Primero mandalo con "dry_run: true" y esperá el resultado. Para más de 100 archivos, "confirm: true".
 
 OTROS: GIT_COMMIT:mensaje | DOWNLOAD_REPO:url con "dest: carpeta"

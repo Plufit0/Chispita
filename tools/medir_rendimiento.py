@@ -167,6 +167,7 @@ def hijo_motor(datos):
 def hijo_apertura(_datos):
     import tkinter as tk
     import gui
+    gui.DATOS = os.getcwd()
     gui.ident.preparar_windows('Chispita.Medir')
     raiz = tk.Tk()
     gui.ChispitaGUI(raiz)
@@ -242,6 +243,7 @@ class Pulso:
 def hijo_ventana(datos):
     import tkinter as tk
     import gui
+    gui.DATOS = os.getcwd()
     gui.ident.preparar_windows('Chispita.Medir')
     gui.detectar_faltantes = lambda base: []
     raiz = tk.Tk()

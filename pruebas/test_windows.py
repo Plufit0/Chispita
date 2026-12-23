@@ -317,6 +317,10 @@ def test_arranca_como_lo_abre_la_persona(tmp_path, programa):
     if not os.path.exists(ejecutable):      # en un entorno virtual están en Scripts
         ejecutable = os.path.join(sys.base_prefix, programa)
 
+    guardado = os.path.join(RAIZ, 'gui_config.json')        # se guarda junto al programa, se lo abra desde donde se lo abra
+    if os.path.exists(guardado):
+        os.remove(guardado)
+
     def arrancar():
         desde = time.monotonic()
         p = subprocess.Popen([ejecutable, os.path.join(RAIZ, 'gui.py')], cwd=tmp_path, stderr=subprocess.PIPE)
@@ -341,7 +345,9 @@ def test_arranca_como_lo_abre_la_persona(tmp_path, programa):
         apretar('Return')
         time.sleep(2.5)
         foto(f'arranque_{programa[:-4]}_2_ventana')
-        assert json.loads((tmp_path / 'gui_config.json').read_text(encoding='utf-8'))['language'] in ('es', 'en')
+        with open(guardado, encoding='utf-8') as f:
+            assert json.load(f)['language'] in ('es', 'en')
+        assert not (tmp_path / 'gui_config.json').exists()
         cerrar(p)
         p = arrancar()
         time.sleep(1.5)
@@ -349,6 +355,8 @@ def test_arranca_como_lo_abre_la_persona(tmp_path, programa):
         cerrar(p)
     finally:
         p.kill()
+        if os.path.exists(guardado):
+            os.remove(guardado)
 
 
 def test_la_ventana_abierta_sin_consola_recibe_la_salida(tmp_path):

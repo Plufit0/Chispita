@@ -26,7 +26,7 @@ from collections import Counter, OrderedDict
 
 from chispita_core.i18n import translator
 from chispita_core.ops import human_size
-from chispita_core.utils import a_la_vez, correr
+from chispita_core.utils import a_la_vez, correr, separar_patrones
 
 
 def _t(clave, **kw):
@@ -138,8 +138,7 @@ def lista_patrones(texto):
         return None
     if isinstance(texto, (list, tuple)):
         return [p for p in texto if p] or None
-    partes = [p.strip() for p in str(texto).split(',') if p.strip()]
-    return partes or None
+    return separar_patrones(str(texto)) or None
 
 
 def es_texto(ruta):
@@ -147,14 +146,28 @@ def es_texto(ruta):
         if os.path.getsize(ruta) > MAX_BYTES_TEXTO:
             return False
         with open(ruta, 'rb') as f:
-            return b'\0' not in f.read(8192)
+            datos = f.read(8192)
+            return b'\0' not in datos or datos[:2] in _UTF16
     except OSError:
         return False
 
 
+_UTF16 = (b'\xff\xfe', b'\xfe\xff')
+
+
+def _descifrar(datos):
+    """Los archivos viejos de Windows no están en UTF-8: con la letra cambiada, buscar "señal" no la encontraba."""
+    for codificacion in ('utf-16',) if datos[:2] in _UTF16 else ('utf-8', 'cp1252'):
+        try:
+            return datos.decode(codificacion).replace('\r\n', '\n').replace('\r', '\n')
+        except UnicodeDecodeError:
+            pass
+    return datos.decode('utf-8', errors='replace').replace('\r\n', '\n').replace('\r', '\n')
+
+
 def _leer(ruta):
-    with open(ruta, encoding='utf-8', errors='replace') as f:
-        return f.read()
+    with open(ruta, 'rb') as f:
+        return _descifrar(f.read())
 
 
 def _leer_texto(ruta):
@@ -164,12 +177,21 @@ def _leer_texto(ruta):
             if os.fstat(f.fileno()).st_size > MAX_BYTES_TEXTO:
                 return None
             datos = f.read(8192)
-            if b'\0' in datos:
+            if b'\0' in datos and datos[:2] not in _UTF16:
                 return None
             datos += f.read()
     except OSError:
         return None
-    return datos.decode('utf-8', errors='replace').replace('\r\n', '\n').replace('\r', '\n')
+    return _descifrar(datos)
+
+
+def _muy_grande(ruta):
+    """Un archivo de texto que no se mira por lo que pesa."""
+    try:
+        with open(ruta, 'rb') as f:
+            return os.path.getsize(ruta) > MAX_BYTES_TEXTO and b'\0' not in f.read(8192)
+    except OSError:
+        return False
 
 
 def _q(nombre):
@@ -545,10 +567,13 @@ def buscar(patron, ruta='.', solo=None, excluir=None, max_por_archivo=15, max_to
     total = 0
     con_hits = 0
     mostradas = 0
+    grandes = []
     for a in archivos:
         abs_ = os.path.join(raiz, a)
         texto = _leer_texto(abs_)
         if texto is None:
+            if _muy_grande(abs_):
+                grandes.append(a)
             continue
         lineas = texto.split('\n')
         hits = [i for i, l in enumerate(lineas) if rex.search(l)]
@@ -575,6 +600,10 @@ def buscar(patron, ruta='.', solo=None, excluir=None, max_por_archivo=15, max_to
         if len(hits) > len(tope):
             cuerpo.append(_t('h_mas', n=len(hits) - len(tope)))
     cab = _t('h_busca_titulo', n=total, a=con_hits, p=patron)
+    if grandes:
+        cab += ' ' + _t('h_busca_grandes', l=', '.join(grandes[:8]) + (' …' if len(grandes) > 8 else ''))
+    if not archivos:
+        cab += ' ' + _t('h_busca_ninguno')
     if total == 0:
         return cab
     if mostradas < total and con_hits > 0:
@@ -598,12 +627,14 @@ def separar_rango(espec):
     return espec.strip(), None, None
 
 
-def leer(especificaciones, base='.', numeros=False, max_lineas=2000):
+def leer(especificaciones, base='.', numeros=False, max_lineas=2000, fallas=None):
     """
     Contenido de uno o varios archivos, con rangos opcionales:
         leer(['core/ops.py:56-81', 'README.md'])
     Sin número de línea por defecto (es lo que más encarece una lectura).
+    En 'fallas' (una lista) se anota lo que no se pudo leer.
     """
+    fallas = [] if fallas is None else fallas
     if isinstance(especificaciones, str):
         especificaciones = [e for e in especificaciones.split(';') if e.strip()]
     partes = []
@@ -613,15 +644,21 @@ def leer(especificaciones, base='.', numeros=False, max_lineas=2000):
         abs_ = ruta_limpia if os.path.isabs(ruta_limpia) else os.path.join(base, ruta_limpia)
         if not os.path.isfile(abs_):
             partes.append(f"=== {ruta_limpia}\n{_t('h_no_existe', ruta=ruta_limpia)}")
+            fallas.append(_t('h_no_existe', ruta=ruta_limpia))
             continue
         if not es_texto(abs_):
             partes.append(f"=== {ruta_limpia}\n{_t('h_binario')}")
+            fallas.append(f"{ruta_limpia}: {_t('h_binario')}")
             continue
         lineas = _leer(abs_).split('\n')
         if lineas and lineas[-1] == '':
             lineas.pop()
         total = len(lineas)
         ini = ini or 1
+        if ini > max(total, 1):
+            partes.append(f"=== {ruta_limpia}\n{_t('h_sin_renglones', t=total, ruta=ruta_limpia)}")
+            fallas.append(_t('h_sin_renglones', t=total, ruta=ruta_limpia))
+            continue
         fin = min(fin or total, total)
         seleccion = lineas[ini - 1:fin]
         aviso = ''
