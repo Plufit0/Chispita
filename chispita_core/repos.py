@@ -10,6 +10,7 @@ cualquier otro servidor git.
 Nunca escribe sobre una carpeta que ya tenga cosas.
 """
 
+import errno
 import os
 import re
 import shutil
@@ -17,6 +18,7 @@ import stat
 import subprocess
 import tempfile
 import time
+import uuid
 from contextlib import contextmanager
 from urllib.parse import quote, unquote, urlparse
 
@@ -43,8 +45,12 @@ class ErrorRepo(Exception):
     """Error con mensaje ya traducido, para mostrar tal cual."""
 
 
-class RepoInaccesible(ErrorRepo):
-    """No existe o es privado: probar con el zip no va a cambiar nada."""
+class SinZip(ErrorRepo):
+    """Probar con el zip no va a cambiar nada."""
+
+
+class RepoInaccesible(SinZip):
+    """No existe o es privado."""
 
 
 def hay_git():
@@ -162,8 +168,9 @@ def _rama_de_resto(url, resto):
 @contextmanager
 def _aparte(destino):
     """Una carpeta propia al lado de 'destino', donde bajar sin que se mezcle con nada de la persona. Se borra al salir."""
+    tmp = os.path.join(os.path.dirname(destino), '.chispita_' + uuid.uuid4().hex[:8])
     try:
-        tmp = tempfile.mkdtemp(dir=os.path.dirname(destino), prefix='.chispita_')
+        os.mkdir(tmp)                   # mkdtemp la haría solo para este usuario, y en Windows lo de adentro lo hereda
     except OSError:                     # se puede escribir en 'destino' y no en la de arriba
         tmp = tempfile.mkdtemp(prefix='chispita_')
     try:
@@ -177,23 +184,26 @@ def _aparte(destino):
 
 def _poner(origen, destino):
     """Lo bajado va a su lugar recién cuando está entero. No pisa ni borra nada: si mientras bajaba apareció algo ahí, frena."""
-    puestos = []
-    ya_hay = ErrorRepo(_t('repo_ya_existe', ruta=destino.replace('\\', '/')))
-    try:
-        if not os.path.lexists(destino):
+    ruta, hay = destino.replace('\\', '/'), os.path.isdir(destino)
+    if os.path.lexists(destino) and (not hay or os.listdir(destino)):
+        raise SinZip(_t('repo_ya_existe', ruta=ruta))
+    if not hay:
+        try:
             return _llevar(origen, destino)
-        if not os.path.isdir(destino) or os.listdir(destino):
-            raise ya_hay
+        except OSError as e:
+            if os.path.lexists(destino):
+                raise SinZip(_t('repo_ya_existe', ruta=ruta)) from e
+            raise
+    puestos = 0
+    try:                                # la carpeta vacía que ya estaba es de la persona: se llena, no se cambia por otra
         for nombre in os.listdir(origen):
             if os.path.lexists(os.path.join(destino, nombre)):
-                raise ya_hay
+                raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), nombre)
             _llevar(os.path.join(origen, nombre), os.path.join(destino, nombre))
-            puestos.append(nombre)
-    except (OSError, ErrorRepo) as e:
-        for nombre in puestos:
-            _llevar(os.path.join(destino, nombre), os.path.join(origen, nombre))
-        if isinstance(e, OSError) and os.path.isdir(destino) and os.listdir(destino):
-            raise ya_hay from e
+            puestos += 1
+    except OSError as e:
+        if puestos:                     # sacarlo se llevaría también lo que la persona haya puesto ahí mientras tanto
+            raise SinZip(_t('repo_a_medias', ruta=ruta, e=e)) from e
         raise
 
 
@@ -367,7 +377,7 @@ def bajar(url, destino=None, rama=None, metodo='auto', historial=False, avance=N
                         rama = _clonar(info, os.path.join(tmp, 'x'), rama, historial) or rama
                         _poner(os.path.join(tmp, 'x'), final)
                     usado = 'git'
-                except RepoInaccesible:
+                except SinZip:
                     raise
                 except (ErrorRepo, subprocess.TimeoutExpired, OSError) as e:
                     errores.append(f"git: {e}")

@@ -262,6 +262,22 @@ def test_lo_deshecho_por_consola_no_pregunta(en_proyecto, tmp_path):        # no
     assert (tmp_path / 'p' / 'n.txt').exists()
 
 
+def test_la_misma_respuesta_en_dos_proyectos(en_proyecto, tmp_path):        # noqa: F811
+    from chispita_core import acciones
+    app, preguntas = en_proyecto, []
+    (tmp_path / 'q').mkdir()
+    _pegar(app, CREAR)
+    app.project_path.set(str(tmp_path / 'q'))
+    _pegar(app, CREAR)
+    assert acciones.deshacer(str(tmp_path / 'p'))[0]
+    app.tema.preguntar = lambda *a, **k: preguntas.append(a[0]) and False
+    _pegar(app, CREAR)
+    assert preguntas == ['repetir'], 'en q sigue hecho'
+    app.project_path.set(str(tmp_path / 'p'))
+    _pegar(app, CREAR)
+    assert preguntas == ['repetir'] and (tmp_path / 'p' / 'n.txt').exists()
+
+
 def test_lo_de_la_otra_no_se_anota_como_propio(en_proyecto, tmp_path, monkeypatch):     # noqa: F811
     """Otra Chispita aplicó algo justo al terminar la de la ventana: deshacer eso no deshace lo propio."""
     from chispita_core import acciones

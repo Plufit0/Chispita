@@ -177,7 +177,7 @@ def _procesar(comandos, config, dry_global, auto_commit, ocupado=False):
     respaldo = Respaldo('.')
     config = {k: v for k, v in config.items() if k == 'dry_run'}
     config['_respaldo'] = respaldo
-    no_volvio = None
+    no_volvio = version = None      # 'version': en cuál de git quedó guardado
     escritos = []           # lo que dejó un output_to: si algo falla después, sigue ahí
     no_movidos = []
 
@@ -303,7 +303,7 @@ def _procesar(comandos, config, dry_global, auto_commit, ocupado=False):
                 if res['estado'] == 'error':
                     anotar(cmd, 'error', res['detalle'])
                 else:
-                    con_nombre, sin_guardar = True, False
+                    con_nombre, sin_guardar, version = True, False, res.get('version') or version
                     anotar(cmd, 'ok')
 
         except Exception as e_cmd:
@@ -344,10 +344,10 @@ def _procesar(comandos, config, dry_global, auto_commit, ocupado=False):
         resumen = "; ".join(f"{len(rutas)} {tipo}" for tipo, rutas in hechos.items())
         res = run_git_commit(f"Chispita: {resumen}", silencioso=True, tocados=_tocados(hechos, resultados_json))
         avisos += res['dicho']
-        con_commit = res['estado'] == 'ok'
+        con_commit, version = res['estado'] == 'ok', res.get('version') or version
     if not trabado:
         try:
-            respaldo.cerrar(commit=con_commit or con_nombre)
+            respaldo.cerrar(commit=con_commit or con_nombre, version=version)
         except OSError:
             pass                # lo que hace falta para deshacer ya está anotado, paso por paso
 
@@ -451,7 +451,7 @@ def _dejar_resultados(exports):
                 json.dump(exports, f)
             return
         except OSError:
-            if lugar == lugares[-1]:
+            if lugar == lugares[-1] and any(e['tipo'] != 'RESPALDO' for e in exports):
                 raise
 
 

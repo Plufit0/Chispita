@@ -800,8 +800,8 @@ def _no_guardar(cwd):
 
 def run_git_commit(mensaje, silencioso=False, cwd=None, tocados=()):
     """
-    Guarda una versión de 'cwd' (si no, de la carpeta actual). Devuelve {'estado', 'detalle', 'dicho'}: 'ok', 'nada' (ya estaba
-    guardado) o 'error'. Lo que hizo y lo que dejó afuera se cuenta siempre; 'silencioso' es para el guardado
+    Guarda una versión de 'cwd' (si no, de la carpeta actual). Devuelve {'estado', 'detalle', 'dicho'}: 'ok' (y en
+    'version', cuál), 'nada' (ya estaba guardado) o 'error'. Lo que hizo y lo que dejó afuera se cuenta siempre; 'silencioso' es para el guardado
     automático, donde un problema con git no es un error de lo que se pidió. 'tocados' es lo que se acaba de cambiar: si
     algo de eso no entró en la versión, se dice.
     """
@@ -841,7 +841,7 @@ def run_git_commit(mensaje, silencioso=False, cwd=None, tocados=()):
         if afuera:
             decir(_t('io_git_afuera', l=', '.join(r.encode('utf-8', 'surrogateescape').decode('utf-8', 'replace') for r in afuera[:8])
                      + (' …' if len(afuera) > 8 else '')))
-        excluidos = [':(exclude,literal)' + r for r in afuera]
+        excluidos = [':(exclude,literal)' + r for r in afuera] + [':(exclude,glob)**/.chispita_*/**']    # un repo a medio bajar
         if sum(map(len, excluidos)) > 20000:        # no entran en un renglón de comandos de Windows
             return mal(_t('io_git_afuera', l=f'{len(afuera)}').strip())
         _git(cwd, 'add', '--', '.', *excluidos, check=True)
@@ -872,10 +872,11 @@ def run_git_commit(mensaje, silencioso=False, cwd=None, tocados=()):
                 faltan()
                 return {'estado': 'nada', 'detalle': '', 'dicho': dicho}
             mas = ['--allow-empty']
-        _git(cwd, *quien, 'commit', *mas, '-m', mensaje, check=True, env=env)
+        hecho = _git(cwd, *quien, 'commit', *mas, '-m', mensaje, check=True, env=env).stdout.decode('utf-8', 'replace')
+        version = re.search(r'^\[.* ([0-9a-f]{7,64})\] ', hecho, re.M)
         decir(f"{_t('io_git_commit_ok')} {mensaje.splitlines()[0]}")
         faltan()
-        return {'estado': 'ok', 'detalle': mensaje, 'dicho': dicho}
+        return {'estado': 'ok', 'detalle': mensaje, 'dicho': dicho, 'version': version and version.group(1)}
     except Exception as e:
         return mal(_error_de_git(e))
 
@@ -924,6 +925,26 @@ def get_current_branch(cwd):
 
 def existe_rama(cwd, rama):
     return _git(cwd, 'show-ref', '--verify', '--quiet', f'refs/heads/{rama}').returncode == 0
+
+
+def version_que_lo_tiene(cwd, version, rutas):
+    """La rama que tiene ese guardado, si la actual no lo tiene y alguna de 'rutas' cambió en él; o None."""
+    if not shutil.which('git') or _git(cwd, 'merge-base', '--is-ancestor', version, 'HEAD').returncode != 1:
+        return None
+    ramas = _git(cwd, 'for-each-ref', '--format=%(refname:short)', '--contains', version, 'refs/heads').stdout.decode('utf-8', 'replace').split()
+    raiz = _git(cwd, 'rev-parse', '--show-toplevel').stdout.decode('utf-8', 'surrogateescape').strip()
+    cambios = _git(cwd, 'diff-tree', '--root', '--no-commit-id', '--name-only', '-r', '-m', '-z', version).stdout
+
+    def igual(ruta):
+        return os.path.normcase(os.path.join(os.path.realpath(os.path.dirname(ruta)), os.path.basename(ruta)))
+    suyas = {igual(r) for r in rutas}
+    for nombre in cambios.decode('utf-8', 'surrogateescape').split('\0') if ramas and raiz else ():
+        ruta = igual(os.path.join(raiz, nombre)) if nombre else ''
+        while len(ruta) > len(raiz):
+            if ruta in suyas:           # él, o la carpeta donde estaba
+                return next((r for r in ('main', 'master') if r in ramas), ramas[0])
+            ruta = os.path.dirname(ruta)
+    return None
 
 
 def checkout_commit_as_branch(cwd, commit_hash, branch_name):

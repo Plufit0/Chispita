@@ -420,6 +420,8 @@ class Translator:
             'repo_rama_mala': {'es': "Nombre de rama inválido: '{r}'.", 'en': "Invalid branch name: '{r}'."},
             'repo_metodo_malo': {'es': "Método desconocido: '{m}' (auto, git o zip).",
                                  'en': "Unknown method: '{m}' (auto, git or zip)."},
+            'repo_a_medias': {'es': 'Quedó a medias en {ruta}: borrá lo que haya de más y bajalo de nuevo. Motivo: {e}',
+                              'en': 'It was left halfway in {ruta}: delete what should not be there and download it again. Reason: {e}'},
             'repo_ya_existe': {'es': 'Ya hay una carpeta con cosas en {ruta}. No se tocó nada.',
                                'en': 'There is already a non-empty folder at {ruta}. Nothing was changed.'},
             'repo_sin_git': {'es': 'Git no está instalado.', 'en': 'Git is not installed.'},

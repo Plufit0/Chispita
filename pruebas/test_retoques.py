@@ -115,9 +115,7 @@ def test_reintentar_deshacer_guarda_las_dos_versiones_de_la_persona(p, monkeypat
 
 
 def test_en_otra_version_se_deshace_lo_que_es_de_ahi(p):    # noqa: F811
-    git('init', '-q', cwd=p)
-    git('add', '.', cwd=p)
-    git('commit', '-qm', 'base', cwd=p)
+    con_git(p)
     for texto in (crear('uno.txt', '1'), crear('app.py', 'x = 1')):
         assert chispita.procesar_supertexto(texto)['bien']
     git('checkout', '-qb', 'vieja', 'HEAD~1', cwd=p)
@@ -130,10 +128,68 @@ def test_en_otra_version_se_deshace_lo_que_es_de_ahi(p):    # noqa: F811
     assert (p / 'app.py').read_text() != APP and acciones.deshacer('.')[0] and (p / 'app.py').read_text() == APP
 
 
-def test_una_rama_nueva_en_el_mismo_lugar_no_molesta(p):    # noqa: F811
+def con_git(p):
     git('init', '-q', cwd=p)
     git('add', '.', cwd=p)
     git('commit', '-qm', 'base', cwd=p)
+
+
+def test_lo_ultimo_es_lo_ultimo_aunque_se_haya_tocado_en_otra_rama(p):    # noqa: F811
+    con_git(p)
+    for texto in (crear('uno.txt', '1'), crear('dos.txt', '2')):
+        chispita.procesar_supertexto(texto)
+    git('checkout', '-qb', 'nueva', cwd=p)
+    (p / 'dos.txt').write_text('editado')
+    bien, dicho = acciones.deshacer('.')
+    assert bien and 'dos.txt' in dicho and (p / 'uno.txt').exists() and not (p / 'dos.txt').exists()
+
+
+def test_eliminar_en_una_version_no_se_deshace_en_otra(p):  # noqa: F811
+    con_git(p)
+    (p / 'mio.py').write_text('m')
+    git('add', '.', cwd=p)
+    git('commit', '-qm', 'mio', cwd=p)
+    chispita.procesar_supertexto(bloque('ELIMINAR:mio.py'))
+    git('checkout', '-qb', 'antes', 'HEAD~2', cwd=p)
+    assert acciones.deshacer('.') == (False, translator.get('undo_otra_version').format(r='main')) and not (p / 'mio.py').exists()
+    git('checkout', '-q', 'main', cwd=p)
+    assert acciones.deshacer('.')[0] and (p / 'mio.py').read_text() == 'm'
+
+
+def test_lo_que_no_esta_en_git_se_deshace_en_cualquier_version(p, tmp_path):   # noqa: F811
+    con_git(p)
+    (tmp_path / 'bajadas').mkdir()
+    for n in 'ab':
+        (tmp_path / 'bajadas' / n).write_text(n)
+    b = str(tmp_path / 'bajadas').replace('\\', '/')
+    aplicar(bloque('BATCH_MOVE', f'{b}/a -> {b}/x/\n{b}/b -> {b}/x/'))
+    git('checkout', '-qb', 'otra', cwd=p)
+    os.remove(tmp_path / 'bajadas' / 'x' / 'a')
+    dicho = acciones.deshacer('.')[1]
+    assert (tmp_path / 'bajadas' / 'b').exists() and translator.get('undo_perdidos').split('{')[0] in dicho
+
+
+def test_deshacer_sin_git_en_el_camino(p, monkeypatch):     # noqa: F811
+    """GitHub Desktop trae el suyo: la carpeta tiene git y Chispita no lo encuentra."""
+    con_git(p)
+    chispita.procesar_supertexto(crear('uno.txt', '1'))
+    git('checkout', '-qb', 'vieja', 'HEAD~1', cwd=p)
+    monkeypatch.setenv('PATH', '')
+    assert acciones.deshacer('.')[0]
+
+
+def test_una_descarga_a_medias_no_entra_en_la_version(p):   # noqa: F811
+    con_git(p)
+    (p / '.chispita_12ab' / 'x').mkdir(parents=True)
+    (p / '.chispita_12ab' / 'x' / 'a.txt').write_text('a')
+    con_git(p / '.chispita_12ab' / 'x')
+    assert chispita.procesar_supertexto(crear('uno.txt', '1'))['bien']
+    guardado = subprocess.run(['git', 'show', '--name-only', '--format=', 'HEAD'], cwd=p, capture_output=True, text=True).stdout.split()
+    assert guardado == ['uno.txt']
+
+
+def test_una_rama_nueva_en_el_mismo_lugar_no_molesta(p):    # noqa: F811
+    con_git(p)
     chispita.procesar_supertexto(crear('uno.txt', '1') + bloque('BATCH_MOVE', 'd -> e'), auto_commit=False)
     git('checkout', '-qb', 'nueva', cwd=p)
     assert acciones.deshacer('.')[0] and not (p / 'uno.txt').exists() and (p / 'd' / '1.txt').exists()
@@ -267,6 +323,27 @@ def test_bajar_un_repo_no_borra_lo_que_aparecio_mientras(p, tmp_path, monkeypatc
     res = repos.bajar(origen.as_uri(), 'lib', metodo=metodo)
     assert not res['ok'] and translator.get('repo_ya_existe').split('{')[0] in res['contenido']
     assert os.listdir(p / 'lib') == ['mio.txt'] and not [n for n in os.listdir(p) if n.startswith('.chispita')]
+
+
+def test_si_falla_al_poner_lo_bajado_no_se_lleva_lo_de_la_persona(p, tmp_path, monkeypatch):     # noqa: F811
+    """La carpeta vacía de destino está en otro disco, y copiar tarda."""
+    with zipfile.ZipFile(tmp_path / 'juego.zip', 'w') as z:
+        for n in 'abc':
+            z.writestr(f'juego/{n}/1.txt', n)
+    (p / 'lib').mkdir()
+    llevar, puestas = repos.llevar, []
+
+    def lento(de, a):
+        if puestas:
+            raise OSError(28, 'No space left on device')
+        llevar(de, a)
+        puestas.append(a)
+        with open(os.path.join(a, 'mio.txt'), 'w') as f:
+            f.write('mío')
+    monkeypatch.setattr(repos, 'llevar', lento)
+    res = repos.bajar((tmp_path / 'juego.zip').as_uri(), 'lib')
+    assert not res['ok'] and translator.get('repo_a_medias').split('{')[0] in res['contenido']
+    assert os.path.exists(os.path.join(puestas[0], 'mio.txt')) and translator.get('repo_ya_existe').split('. ')[1] not in res['contenido']
 
 
 def test_bajar_un_repo_a_una_carpeta_vacia(p, repo_origen):     # noqa: F811

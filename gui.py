@@ -734,7 +734,7 @@ class ChispitaGUI:
         cambia = any(not p.startswith('EXPORT_') for p in pedidos)
         self.load_history()
         self._para_recordar = (proj_key, cmd_hash) if cambia else None
-        if cambia and cmd_hash in self.history_data.get(proj_key, ()) and not self._se_deshizo(project, cmd_hash):
+        if cambia and cmd_hash in self.history_data.get(proj_key, ()) and not self._se_deshizo(proj_key, cmd_hash):
             respuesta = self.tema.preguntar('repetir', self.t('alert_dejavu_title'), self.t('alert_dejavu_msg'),
                                             self.t('btn_yes'), self.t('btn_no'))
             if not respuesta:
@@ -754,7 +754,7 @@ class ChispitaGUI:
         self._proyecto_del_resultado = proj_key
         self._hubo_problema = self._hay_resultado = self._cancelado = False
         self._estado('status_running', 'reloj')
-        self._respaldo_antes, self._respaldo = self._ultimo_respaldo(project) if cambia else None, None
+        self._respaldo_antes, self._respaldo = deshacer.mas_nuevo(project) if cambia else None, None
 
         chispita_path = os.path.join(BASE, "chispita.py")
         self._vuelta += 1
@@ -765,11 +765,6 @@ class ChispitaGUI:
         thread = threading.Thread(target=self._run_process, args=(chispita_path, temp_path, project))
         thread.daemon = True
         thread.start()
-
-    @staticmethod
-    def _ultimo_respaldo(project):
-        datos = deshacer.ultimo(project)
-        return datos and datos['dir']
 
     def _ofrecer_cancelar(self, cual):
         if self.is_running and self._lectura == cual:     # si no, esa ya terminó y ahora corre otra cosa
@@ -848,7 +843,7 @@ class ChispitaGUI:
             self._hubo_problema = True
             self.log_output(self.t('log_se_corto'))
             self._estado('status_problem_solo', 'alerta', ident.PROBLEMA)
-            if self._ultimo_respaldo(project) != self._respaldo_antes:
+            if deshacer.mas_nuevo(project) != self._respaldo_antes:
                 self.log_output(self.t('log_se_corto_deshacer'))
                 self.root.after_idle(self.undo_ui)
             return
@@ -918,16 +913,16 @@ class ChispitaGUI:
                 hechos.append(huella)
             if self._respaldo:                  # para saber si después se deshizo
                 de_que = self.history_data.setdefault('_respaldos', {})
-                de_que[self._respaldo] = huella
+                de_que[self._respaldo] = f'{huella} {proyecto}'
                 for viejo in list(de_que)[:-200]:
                     del de_que[viejo]
             self.save_history()
             self._para_recordar = None
 
-    def _se_deshizo(self, project, huella):
+    def _se_deshizo(self, proyecto, huella):
         """Lo que se deshizo, acá o por consola, se puede volver a pegar sin que pregunte si repetirlo."""
-        suyos = [r for r, h in self.history_data.get('_respaldos', {}).items() if h == huella]
-        return bool(suyos) and deshacer.se_deshizo(project, max(suyos))
+        suyos = [r for r, h in self.history_data.get('_respaldos', {}).items() if h == f'{huella} {proyecto}']
+        return bool(suyos) and deshacer.se_deshizo(proyecto, max(suyos))
 
     def undo_ui(self):
         """Muestra qué va a pasar y, si la persona quiere, deja los archivos como antes de la última ejecución."""
