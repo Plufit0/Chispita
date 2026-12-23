@@ -487,7 +487,7 @@ def export_inventory(ruta_base, mods):
     # group_by (agrega en vez de listar)
     group_by = (mods.get('group_by') or '').strip().lower()
     if group_by == 'extension':
-        return _inventory_group_extension(filas, mods)
+        return _inventory_group_extension(filas, mods, ruta)
 
     filas = _ordenar(
         filas, mods.get('sort') or 'size desc',
@@ -505,7 +505,7 @@ def export_inventory(ruta_base, mods):
             'affected': len(filas), 'blocked': False}
 
 
-def _inventory_group_extension(filas, mods):
+def _inventory_group_extension(filas, mods, ruta):
     agg = {}
     for f in filas:
         e = f['ext'] or _t('ops_sin_ext')
@@ -533,6 +533,7 @@ def _inventory_group_extension(filas, mods):
         for i in items:
             lineas.append(f"{i['ext']:>12}  {i['count']:>6} {abbr}  {human_size(i['size']):>10}")
         contenido = "\n".join(lineas)
+    contenido = _quizas_output_to(contenido, mods, ruta, prefijo='inventario')
     return {'ok': True, 'contenido': contenido, 'results': items,
             'affected': len(items), 'blocked': False}
 

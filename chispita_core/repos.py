@@ -16,8 +16,11 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
+from contextlib import contextmanager
 from urllib.parse import quote, unquote, urlparse
 
+from chispita_core.deshacer import llevar
 from chispita_core.i18n import translator
 from chispita_core.utils import borrar_carpeta, correr
 
@@ -156,13 +159,53 @@ def _rama_de_resto(url, resto):
     return max(candidatas, key=len, default=None)
 
 
-def _limpiar_a_medias(carpeta, existia):
-    """Si git se cortó, deja todo como estaba: la carpeta vacía, o sin carpeta."""
-    for nombre in os.listdir(carpeta) if os.path.isdir(carpeta) else ():
-        ruta = os.path.join(carpeta, nombre)
-        (borrar_carpeta if os.path.isdir(ruta) and not os.path.islink(ruta) else os.remove)(ruta)
-    if os.path.isdir(carpeta) and not existia:
-        os.rmdir(carpeta)
+@contextmanager
+def _aparte(destino):
+    """Una carpeta propia al lado de 'destino', donde bajar sin que se mezcle con nada de la persona. Se borra al salir."""
+    try:
+        tmp = tempfile.mkdtemp(dir=os.path.dirname(destino), prefix='.chispita_')
+    except OSError:                     # se puede escribir en 'destino' y no en la de arriba
+        tmp = tempfile.mkdtemp(prefix='chispita_')
+    try:
+        yield tmp
+    finally:
+        try:
+            borrar_carpeta(tmp)
+        except OSError:
+            pass
+
+
+def _poner(origen, destino):
+    """Lo bajado va a su lugar recién cuando está entero. No pisa ni borra nada: si mientras bajaba apareció algo ahí, frena."""
+    puestos = []
+    ya_hay = ErrorRepo(_t('repo_ya_existe', ruta=destino.replace('\\', '/')))
+    try:
+        if not os.path.lexists(destino):
+            return _llevar(origen, destino)
+        if not os.path.isdir(destino) or os.listdir(destino):
+            raise ya_hay
+        for nombre in os.listdir(origen):
+            if os.path.lexists(os.path.join(destino, nombre)):
+                raise ya_hay
+            _llevar(os.path.join(origen, nombre), os.path.join(destino, nombre))
+            puestos.append(nombre)
+    except (OSError, ErrorRepo) as e:
+        for nombre in puestos:
+            _llevar(os.path.join(destino, nombre), os.path.join(origen, nombre))
+        if isinstance(e, OSError) and os.path.isdir(destino) and os.listdir(destino):
+            raise ya_hay from e
+        raise
+
+
+def _llevar(origen, destino):
+    """En Windows, el antivirus puede estar mirando lo recién bajado: se insiste un rato."""
+    for quedan in range(9, -1, -1):
+        try:
+            return llevar(origen, destino)
+        except PermissionError:
+            if not quedan:
+                raise
+            time.sleep(0.2)
 
 
 def _clonar(info, destino, rama, historial):
@@ -241,7 +284,7 @@ def _bajar_zip(info, destino, rama, avance):
     padre = os.path.dirname(destino)
     os.makedirs(padre, exist_ok=True)
     ultimo = None
-    with tempfile.TemporaryDirectory(dir=padre, prefix='.chispita_') as tmp:
+    with _aparte(destino) as tmp:
         archivo = os.path.join(tmp, 'repo.zip')
         rama_usada = None
         for op in opciones:
@@ -269,9 +312,7 @@ def _bajar_zip(info, destino, rama, avance):
         origen = salida
         if len(adentro) == 1 and os.path.isdir(os.path.join(salida, adentro[0])):
             origen = os.path.join(salida, adentro[0])
-        if os.path.isdir(destino):
-            os.rmdir(destino)     # existe pero está vacía (ya se verificó)
-        shutil.move(origen, destino)
+        _poner(origen, destino)
     return rama_usada
 
 
@@ -314,7 +355,6 @@ def bajar(url, destino=None, rama=None, metodo='auto', historial=False, avance=N
     try:
         info, metodo, final = revisar(url, destino, rama, metodo)
         usado, errores = None, []
-        existia = os.path.isdir(final)
         madres, madre = [], os.path.dirname(final)
         while not os.path.exists(madre):            # las que aparecen por esta bajada: si no se puede, no quedan
             madres.append(madre)
@@ -323,13 +363,14 @@ def bajar(url, destino=None, rama=None, metodo='auto', historial=False, avance=N
             if hay_git():
                 try:
                     os.makedirs(os.path.dirname(final), exist_ok=True)
-                    rama = _clonar(info, final, rama, historial) or rama
+                    with _aparte(final) as tmp:
+                        rama = _clonar(info, os.path.join(tmp, 'x'), rama, historial) or rama
+                        _poner(os.path.join(tmp, 'x'), final)
                     usado = 'git'
                 except RepoInaccesible:
                     raise
                 except (ErrorRepo, subprocess.TimeoutExpired, OSError) as e:
                     errores.append(f"git: {e}")
-                    _limpiar_a_medias(final, existia)
             elif metodo == 'git':
                 raise ErrorRepo(_t('repo_sin_git'))
         if not usado and metodo != 'git':

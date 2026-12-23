@@ -61,8 +61,9 @@ def deshacer(carpeta='.'):
         if not me_toca:
             return False, _t('undo_ocupado')
         res = d.deshacer(carpeta)
+        otra = d.en_otra_version(carpeta) if res is None else None
     if res is None:
-        return False, _t('undo_nada').split('\n')[0]
+        return False, _t('undo_otra_version', r=otra) if otra else _t('undo_nada').split('\n')[0]
     return contar_deshacer(res)
 
 

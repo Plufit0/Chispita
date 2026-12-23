@@ -159,6 +159,8 @@ class Translator:
             'undo_pregunta': {'es': 'Esto deshace lo que hizo Chispita acá el {fecha}.', 'en': 'This undoes what Chispita did here on {fecha}.'},
             'undo_no_es_lo_ultimo': {'es': 'Ojo: no es lo último que hizo. Lo de después no se deshace desde acá: {l}',
                                      'en': 'Careful: it is not the last thing it did. What came after cannot be undone from here: {l}'},
+            'undo_otra_version': {'es': 'Lo que hizo Chispita está en la versión "{r}", y ahora estás en otra. Para deshacerlo, primero volvé a esa versión.',
+                                  'en': 'What Chispita did is in the version "{r}", and you are now in another one. To undo it, go back to that version first.'},
             'undo_vuelven': {'es': 'Vuelven a como estaban: {l}', 'en': 'Back to how they were: {l}'},
             'undo_se_van': {'es': 'Se sacan, porque se crearon ahí: {l}', 'en': 'Removed, because they were created then: {l}'},
             'undo_cambiados': {'es': 'Ojo: después cambió {l}. De eso guardo una copia aparte.', 'en': 'Careful: {l} changed afterwards. A separate copy of that is kept.'},

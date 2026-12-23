@@ -26,6 +26,8 @@
 - Si algo no entró en la versión guardada, te lo dice.
 - "Deshacer lo último" después de mandar algo a la papelera te avisa. Antes deshacía otra cosa. Si seguís, te aclara que lo que va a deshacer no es lo último.
 - Si un archivo estaba abierto y "Deshacer" no pudo, al reintentar queda todo como antes, sin carpetas de más.
+- Si cambiaste de versión, no deshace acá lo que se hizo en la otra: te dice a cuál volver.
+- Si falla bajar un repo, no borra nada de lo que haya en esa carpeta.
 - Si deshacés algo, podés volver a pegarlo sin que pregunte.
 
 **Para usarla**

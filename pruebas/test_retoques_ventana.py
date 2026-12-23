@@ -7,11 +7,11 @@ import sys
 import time
 
 import pytest
-from conftest import RAIZ
+from conftest import RAIZ, git
 from test_nunca_mentir_ventana import CREAR, LEER, commits, con_git, rama, salida     # noqa: F401
 from test_pantallas import FIN, _pegar, abrir, boton, con, en_proyecto, leer     # noqa: F401
 
-from chispita_core import ops, utils
+from chispita_core import deshacer, ops, utils
 from chispita_core.i18n import translator
 
 
@@ -27,6 +27,40 @@ def otra_escribiendo():
 
 
 # Deshacer
+
+def test_deshacer_no_mira_a_mitad_de_camino(en_proyecto, tmp_path, monkeypatch):     # noqa: F811
+    """La otra lleva hecha solo la papelera: se daba por avisado todo lo suyo, también lo que todavía le faltaba hacer."""
+    app, p, dicho = en_proyecto, tmp_path / 'p', []
+    monkeypatch.chdir(p)
+    monkeypatch.setattr(utils, 'ESPERA_TURNO', 0.3)
+    with utils.de_a_uno() as me_toca:
+        assert me_toca
+        otra = deshacer.Respaldo('.')
+        otra.ajeno('papelera', 'basura.tmp')
+        app.undo_ui()
+        assert translator.get('undo_ocupado') in salida(app)
+        otra.antes_de_escribir('a.txt', b'pisado')
+        (p / 'a.txt').write_bytes(b'pisado')
+        otra.cerrar()
+    app.tema.preguntar = lambda *a, **k: dicho.append(a[2]) or True
+    app.undo_ui()
+    assert 'a.txt' in dicho[0] and (p / 'a.txt').read_text() == 'uno\n'
+
+
+def test_deshacer_desde_otra_version(con_git):     # noqa: F811
+    """Decía "Todo está como antes" sin cambiar nada, y al volver a la principal seguía hecho y ya sin copia."""
+    app, p = con_git
+    _pegar(app, f'---CREAR:a.txt---\nmalo\n{FIN}\n{CREAR}')
+    git('checkout', '-qb', 'vieja', 'HEAD~1', cwd=p)
+    dicho = []
+    app.tema.avisar = lambda *a, **k: dicho.append(a[2])
+    app.tema.preguntar = lambda *a, **k: True
+    app.undo_ui()
+    assert dicho == [translator.get('undo_otra_version').format(r='main')] and (p / 'a.txt').read_text() == 'uno\n'
+    git('checkout', '-q', 'main', cwd=p)
+    app.undo_ui()
+    assert (p / 'a.txt').read_text() == 'uno\n' and not (p / 'n.txt').exists() and app._estado_actual[0] == 'status_done'
+
 
 def test_deshacer_lo_de_antes_de_la_papelera_lo_aclara(en_proyecto, tmp_path, monkeypatch):     # noqa: F811
     app, p, dicho = en_proyecto, tmp_path / 'p', []
@@ -79,7 +113,7 @@ def test_la_configuracion_vieja_pasa_a_su_lugar(abrir, tmp_path, monkeypatch):  
     vieja, nueva = tmp_path / 'vieja', tmp_path / 'nueva'
     for d in (vieja, nueva):
         d.mkdir()
-    (vieja / 'gui_config.json').write_text(json.dumps({'language': 'en', 'recent_projects': [str(vieja)]}))
+    (vieja / 'gui_config.json').write_text(json.dumps({'language': 'en', 'last_project': '', 'recent_projects': [str(vieja)]}))
     (vieja / 'chispita_history.json').write_text(json.dumps({'x': ['1']}))
     monkeypatch.setattr(gui, 'DATOS', str(nueva))
     monkeypatch.setattr(gui, 'DE_ANTES', str(vieja))
@@ -90,16 +124,28 @@ def test_la_configuracion_vieja_pasa_a_su_lugar(abrir, tmp_path, monkeypatch):  
     assert app.language == 'en' and app.recent_projects == [str(vieja)] and app.history_data == {'x': ['1']}
 
 
-def test_la_configuracion_nueva_manda_sobre_la_vieja(abrir, tmp_path, monkeypatch):     # noqa: F811
+@pytest.mark.parametrize('de_quien', [{'language': 'en', 'last_project': '/x'}, {'theme': 'dark'}])
+def test_lo_de_otra_carpeta_no_pisa_la_configuracion(abrir, tmp_path, monkeypatch, de_quien):     # noqa: F811
+    """Aunque sea más nuevo: puede ser de otro programa, o de hace mucho."""
     import gui
-    vieja, nueva = tmp_path / 'vieja', tmp_path / 'nueva'
-    for d, idioma, cuando in ((vieja, 'en', 1000), (nueva, 'es', 2000)):
+    otra, nueva = tmp_path / 'otra', tmp_path / 'nueva'
+    for d, config, cuando in ((otra, de_quien, 2000), (nueva, {'language': 'es', 'recent_projects': ['/mio']}, 1000)):
         d.mkdir()
-        (d / 'gui_config.json').write_text(json.dumps({'language': idioma}))
+        (d / 'gui_config.json').write_text(json.dumps(config))
         os.utime(d / 'gui_config.json', (cuando, cuando))
     monkeypatch.setattr(gui, 'DATOS', str(nueva))
-    monkeypatch.setattr(gui, 'DE_ANTES', str(vieja))
-    assert abrir(None).language == 'es'
+    monkeypatch.setattr(gui, 'DE_ANTES', str(otra))
+    app = abrir(None)
+    assert app.language == 'es' and app.recent_projects == ['/mio']
+
+
+def test_un_archivo_igual_de_otro_programa_no_se_toma(tmp_path, monkeypatch):
+    import gui
+    (tmp_path / 'otra').mkdir()
+    (tmp_path / 'otra' / 'gui_config.json').write_text('{"theme": "dark"}')
+    monkeypatch.setattr(gui, 'DATOS', str(tmp_path / 'nueva'))
+    monkeypatch.setattr(gui, 'DE_ANTES', str(tmp_path / 'otra'))
+    assert gui.leer_datos('gui_config.json') == {} and not (tmp_path / 'nueva').exists()
 
 
 # Instalar lo que falta
@@ -192,3 +238,43 @@ def test_cancelar_no_queda_ofrecido_para_lo_que_sigue(en_proyecto, monkeypatch, 
         app.cancelar()
         assert not app._cancelado, 'algo que cambia archivos no se corta'
     assert not app.is_running
+
+
+@pytest.mark.parametrize('clave', ['output_to', 'Output-To', 'OUTPUT_TO', '**output to**'])
+def test_una_lectura_que_escribe_un_archivo_no_se_cancela(en_proyecto, clave):      # noqa: F811
+    app = en_proyecto
+    app._poner_comandos(f'---EXPORT_SIZES:.---\n{clave}: pesos.csv\n{FIN}')
+    app.execute_commands_direct()
+    assert not app._lectura
+    while app.is_running:
+        app.root.update()
+
+
+# "Ya lo hiciste"
+
+def test_lo_deshecho_por_consola_no_pregunta(en_proyecto, tmp_path):        # noqa: F811
+    from chispita_core import acciones
+    app = en_proyecto
+    _pegar(app, CREAR)
+    assert acciones.deshacer(str(tmp_path / 'p'))[0]
+    app.tema.preguntar = lambda *a, **k: pytest.fail('preguntó si repetir algo que se había deshecho')
+    _pegar(app, CREAR)
+    assert (tmp_path / 'p' / 'n.txt').exists()
+
+
+def test_lo_de_la_otra_no_se_anota_como_propio(en_proyecto, tmp_path, monkeypatch):     # noqa: F811
+    """Otra Chispita aplicó algo justo al terminar la de la ventana: deshacer eso no deshace lo propio."""
+    from chispita_core import acciones
+    app, p, terminar = en_proyecto, str(tmp_path / 'p'), en_proyecto._termino
+
+    def tarde(*a):
+        assert acciones.aplicar(CREAR.replace('n.txt', 'otra.txt'), p)[0]
+        terminar(*a)
+    monkeypatch.setattr(app, '_termino', tarde)
+    _pegar(app, CREAR)
+    monkeypatch.setattr(app, '_termino', terminar)
+    assert acciones.deshacer(p)[0] and os.path.exists(os.path.join(p, 'n.txt'))
+    preguntas = []
+    app.tema.preguntar = lambda *a, **k: preguntas.append(a[0]) and False
+    _pegar(app, CREAR)
+    assert preguntas == ['repetir'] and app.current_exports == []

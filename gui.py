@@ -46,7 +46,7 @@ def _lugares(*nombre):
 def leer_datos(nombre):
     """
     El más nuevo de los que haya, o {}. Las versiones anteriores los dejaban en la carpeta desde donde se abría el programa:
-    si está ahí, se pasa a su lugar.
+    si no hay ninguno y está ahí, se pasa a su lugar.
     """
     def fecha(ruta):
         try:
@@ -54,14 +54,16 @@ def leer_datos(nombre):
         except OSError:
             return -1
     lugares = _lugares(nombre)
-    for ruta in sorted([*lugares, os.path.join(DE_ANTES, nombre)], key=fecha, reverse=True):
+    for ruta in [*sorted(lugares, key=fecha, reverse=True), os.path.join(DE_ANTES, nombre)]:
         try:
             with open(ruta, encoding='utf-8') as f:
                 datos = json.load(f)
         except (OSError, ValueError):
             continue
         if isinstance(datos, dict):
-            if not any(os.path.exists(r) and os.path.samefile(r, ruta) for r in lugares):
+            if ruta not in lugares:
+                if nombre == CONFIG and 'last_project' not in datos:
+                    continue                        # es de otro programa
                 guardar_datos(nombre, datos)
             return datos
     return {}
@@ -207,6 +209,7 @@ class ChispitaGUI:
         self._vuelta = 0                # cuántas ejecuciones van
         self._cancelado = self._sin_guardar = False
         self._respaldo_antes = None     # lo último que se podía deshacer antes de ejecutar
+        self._respaldo = None           # el nombre del de la última ejecución
         self._proyecto_del_resultado = ''
         self._para_deshacer = 0     # letras que guarda Ctrl+Z del cuadro de comandos
         # Antes que nada: la ventana de idioma es la primera que se ve y ya tiene que llevar la marca
@@ -731,7 +734,7 @@ class ChispitaGUI:
         cambia = any(not p.startswith('EXPORT_') for p in pedidos)
         self.load_history()
         self._para_recordar = (proj_key, cmd_hash) if cambia else None
-        if cambia and cmd_hash in self.history_data.get(proj_key, ()):
+        if cambia and cmd_hash in self.history_data.get(proj_key, ()) and not self._se_deshizo(project, cmd_hash):
             respuesta = self.tema.preguntar('repetir', self.t('alert_dejavu_title'), self.t('alert_dejavu_msg'),
                                             self.t('btn_yes'), self.t('btn_no'))
             if not respuesta:
@@ -751,11 +754,11 @@ class ChispitaGUI:
         self._proyecto_del_resultado = proj_key
         self._hubo_problema = self._hay_resultado = self._cancelado = False
         self._estado('status_running', 'reloj')
-        self._respaldo_antes = self._ultimo_respaldo(project) if cambia else None
+        self._respaldo_antes, self._respaldo = self._ultimo_respaldo(project) if cambia else None, None
 
         chispita_path = os.path.join(BASE, "chispita.py")
         self._vuelta += 1
-        self._lectura = 0 if cambia or 'output_to' in commands else self._vuelta
+        self._lectura = 0 if cambia or re.search(r'output[\W_]*to', commands, re.I) else self._vuelta
         if self._lectura:
             self.root.after(700, self._ofrecer_cancelar, self._lectura)
 
@@ -856,7 +859,7 @@ class ChispitaGUI:
             self._estado('status_problem' if self._es_problema() else 'status_problem_solo', 'alerta', ident.PROBLEMA)
             return
         if not any(e['tipo'] == 'EXPORT_ENSAYO' for e in self.current_exports):     # lo que se ensayó no se hizo
-            self._recordar(project)
+            self._recordar()
         self._estado('status_export' if self._hay_resultado else 'status_done', 'tilde', ident.BIEN)
 
     def check_and_copy_export(self):
@@ -866,7 +869,9 @@ class ChispitaGUI:
                 with open(temp_path, 'r', encoding='utf-8') as f:
                     self.current_exports = json.load(f)
                 os.remove(temp_path)
-                
+                self._respaldo = next((e['contenido'] for e in self.current_exports if e['tipo'] == 'RESPALDO'), None)
+                self.current_exports = [e for e in self.current_exports if e['tipo'] != 'RESPALDO']
+
                 if self.current_exports:
                     self._hay_resultado = True
                     self.log_output(self.t('log_problema_listo' if self._es_problema() else 'log_export_ready'))
@@ -903,7 +908,7 @@ class ChispitaGUI:
         self._ofrecer_resultado()
         self._estado('status_problem', 'alerta', ident.PROBLEMA)
 
-    def _recordar(self, project):
+    def _recordar(self):
         """Anota lo que se ejecutó bien, para avisar si se pega dos veces. Lo que falló se puede reintentar sin preguntas."""
         if self._para_recordar:
             self.load_history()
@@ -911,23 +916,18 @@ class ChispitaGUI:
             hechos = self.history_data.setdefault(proyecto, [])
             if huella not in hechos:
                 hechos.append(huella)
-            respaldo = self._ultimo_respaldo(project)
-            if respaldo and respaldo != self._respaldo_antes:       # para olvidarlo si se deshace
+            if self._respaldo:                  # para saber si después se deshizo
                 de_que = self.history_data.setdefault('_respaldos', {})
-                de_que[os.path.basename(respaldo)] = huella
+                de_que[self._respaldo] = huella
                 for viejo in list(de_que)[:-200]:
                     del de_que[viejo]
             self.save_history()
             self._para_recordar = None
 
-    def _ya_no_esta_hecho(self, project, respaldo):
-        """Lo que se deshizo se puede volver a pegar sin que pregunte si repetirlo."""
-        self.load_history()
-        huella = self.history_data.get('_respaldos', {}).pop(os.path.basename(respaldo), None)
-        hechos = self.history_data.get(os.path.normpath(project), [])
-        if huella in hechos:
-            hechos.remove(huella)
-            self.save_history()
+    def _se_deshizo(self, project, huella):
+        """Lo que se deshizo, acá o por consola, se puede volver a pegar sin que pregunte si repetirlo."""
+        suyos = [r for r, h in self.history_data.get('_respaldos', {}).items() if h == huella]
+        return bool(suyos) and deshacer.se_deshizo(project, max(suyos))
 
     def undo_ui(self):
         """Muestra qué va a pasar y, si la persona quiere, deja los archivos como antes de la última ejecución."""
@@ -936,19 +936,34 @@ class ChispitaGUI:
             return
         if not project or not os.path.isdir(project):
             return self._avisar('alert_path_empty')
-        datos = deshacer.ultimo(project)
+
+        def mirar():
+            """(datos, resumen, si queda algo anterior, en qué otra versión está)"""
+            datos = deshacer.ultimo(project)
+            if datos is None:
+                return None, None, False, deshacer.en_otra_version(project)
+            que = deshacer.resumen(datos)
+            if deshacer.es_solo_ajeno(datos):
+                deshacer.ya_avisado(datos)
+            return datos, que, deshacer.ultimo(project) is not None, None
+        # Con otra Chispita a mitad de camino, lo que se mostraría todavía no es todo lo que hizo
+        me_toca, visto = self._sin_trabar(lambda: self._de_a_uno(mirar))
+        if not me_toca:
+            self.log_output(self.t('undo_ocupado'))
+            return self._estado('status_problem_solo', 'alerta', ident.PROBLEMA)
+        datos, que, queda, otra = visto
+        if otra:
+            return self.tema.avisar('aviso', self.t('undo_title'), self.t('undo_otra_version', r=otra), self.t('btn_accept'))
         if datos is None:
             return self._avisar('undo_nada', titulo='undo_title')
-        que = self._sin_trabar(lambda: deshacer.resumen(datos))
 
         def lista(rutas):
             texto = ', '.join(rutas[:6])
             return self.t('undo_y_mas', l=texto, n=len(rutas) - 6) if len(rutas) > 6 else texto
         if deshacer.es_solo_ajeno(datos):
-            deshacer.ya_avisado(datos)
             partes = [self.t('undo_solo_ajeno')]
             partes += [self.t(f'undo_{cual}', l=lista(que[cual])) for cual in deshacer.AJENOS if que[cual]]
-            if deshacer.ultimo(project):
+            if queda:
                 partes.append(self.t('undo_sigue_lo_anterior'))
             return self.tema.avisar('aviso', self.t('undo_title'), '\n\n'.join(partes), self.t('btn_accept'))
         partes = [self.t('undo_pregunta', fecha=datos.get('fecha', ''))]
@@ -976,7 +991,6 @@ class ChispitaGUI:
         if res.get('cambio'):       # mientras miraba la pregunta se aplicó otra cosa: se pregunta por eso
             return self.undo_ui()
         self._olvidar_resultado()
-        self._ya_no_esta_hecho(project, res['dir'])
         bien, texto = acciones.contar_deshacer(res)
         self.log_output('\n'.join([texto, *git]))
         self._estado(*(('status_done', 'tilde', ident.BIEN) if bien else ('status_problem_solo', 'alerta', ident.PROBLEMA)))

@@ -148,7 +148,7 @@ def procesar_supertexto(contenido, dry_run=False, auto_commit=True):
     if not comandos:
         print(translator.get('cli_no_cmds'))
         return {'comandos': 0, 'results': [], 'exports': [], 'formato': 'text', 'trabado': False, 'informe': '',
-                'ensayo': '', 'avisos': [], 'quedo_hecho': [], 'bien': False}
+                'ensayo': '', 'avisos': [], 'quedo_hecho': [], 'respaldo': None, 'bien': False}
 
     config = _extraer_config(comandos)
     if dry_run:
@@ -359,6 +359,7 @@ def _procesar(comandos, config, dry_global, auto_commit, ocupado=False):
         print(translator.get('log_se_puede_deshacer'))
     return {'comandos': len(comandos), 'results': resultados_json, 'exports': exports_a_guardar,
             'formato': formato_global, 'trabado': trabado, 'bien': not mal and not trabado, 'avisos': avisos,
+            'respaldo': respaldo.dir if respaldo.se_puede() and not trabado else None,
             'quedo_hecho': [*quedo_hecho, *(donde for donde, _ in no_volvio or ())],
             'ensayo': '\n'.join([translator.get('inf_ensayo'), '', *ensayo]) if ensayo else '',
             'informe': _informe(resultados_json, trabado, quedo_hecho or no_volvio)}
@@ -422,6 +423,8 @@ def chispita_cli(archivo_supertexto):
                 res['exports'].append({'tipo': 'EXPORT_ENSAYO', 'contenido': res['ensayo']})
             if res['informe']:
                 res['exports'].append({'tipo': 'EXPORT_PROBLEMAS', 'contenido': res['informe']})
+            if res['respaldo']:         # cuál es el de esta: otra Chispita pudo hacer uno después
+                res['exports'].append({'tipo': 'RESPALDO', 'contenido': os.path.basename(res['respaldo'])})
         if res['exports']:
             _dejar_resultados(res['exports'])
         sys.stdout.flush()

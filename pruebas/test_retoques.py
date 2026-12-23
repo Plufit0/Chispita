@@ -1,15 +1,17 @@
 """Lo que faltaba de la revisión crítica (docs/CHISPITA_RETOQUES.md): el motor y la consola."""
+import errno
 import os
 import random
 import subprocess
 import sys
+import zipfile
 
 import pytest
-from conftest import RAIZ
-from test_nunca_mentir import FIN, bloque, como_esta, crear, p, papelera  # noqa: F401
+from conftest import RAIZ, git
+from test_nunca_mentir import APP, FIN, bloque, como_esta, crear, p, papelera  # noqa: F401
 
 import chispita
-from chispita_core import acciones, deshacer, ops, utils
+from chispita_core import acciones, deshacer, ops, repos, utils
 from chispita_core.i18n import translator
 
 
@@ -91,6 +93,50 @@ def test_reintentar_deshacer_no_se_lleva_una_carpeta_que_estaba_vacia(p, monkeyp
     assert deshacer.deshacer('.')['fallas']
     monkeypatch.setattr(deshacer.shutil, 'copyfile', copiar)
     assert not deshacer.deshacer('.')['fallas'] and (p / 'c').is_dir() and (p / 'viejo.py').read_text() == 'x\n'
+
+
+def test_reintentar_deshacer_guarda_las_dos_versiones_de_la_persona(p, monkeypatch):     # noqa: F811
+    """Lo que apartó el primer intento lo pisaba el segundo."""
+    llevar, trabado = deshacer.llevar, [True]
+    aplicar(bloque('BATCH_MOVE', 'viejo.py -> d/'))
+
+    def con_traba(de, a):
+        if trabado[0] and os.path.dirname(de) == str(p / 'd'):
+            raise PermissionError(13, 'trabado', de)
+        return llevar(de, a)
+    monkeypatch.setattr(deshacer, 'llevar', con_traba)
+    (p / 'viejo.py').write_text('lunes')
+    assert deshacer.deshacer('.')['fallas']
+    (p / 'viejo.py').write_text('martes')
+    trabado[0] = False
+    res = deshacer.deshacer('.')
+    guardadas = {open(os.path.join(c, f)).read() for c, _, fs in os.walk(res['guardado']) for f in fs}
+    assert not res['fallas'] and (p / 'viejo.py').read_text() == 'x\n' and guardadas == {'lunes', 'martes'}
+
+
+def test_en_otra_version_se_deshace_lo_que_es_de_ahi(p):    # noqa: F811
+    git('init', '-q', cwd=p)
+    git('add', '.', cwd=p)
+    git('commit', '-qm', 'base', cwd=p)
+    for texto in (crear('uno.txt', '1'), crear('app.py', 'x = 1')):
+        assert chispita.procesar_supertexto(texto)['bien']
+    git('checkout', '-qb', 'vieja', 'HEAD~1', cwd=p)
+    bien, dicho = acciones.deshacer('.')
+    assert translator.get('undo_no_es_lo_ultimo').format(l='app.py') in dicho and not (p / 'uno.txt').exists()
+    assert acciones.deshacer('.') == (False, translator.get('undo_otra_version').format(r='main'))
+    git('add', '-A', cwd=p)
+    git('commit', '-qm', 'x', cwd=p)
+    git('checkout', '-q', 'main', cwd=p)
+    assert (p / 'app.py').read_text() != APP and acciones.deshacer('.')[0] and (p / 'app.py').read_text() == APP
+
+
+def test_una_rama_nueva_en_el_mismo_lugar_no_molesta(p):    # noqa: F811
+    git('init', '-q', cwd=p)
+    git('add', '.', cwd=p)
+    git('commit', '-qm', 'base', cwd=p)
+    chispita.procesar_supertexto(crear('uno.txt', '1') + bloque('BATCH_MOVE', 'd -> e'), auto_commit=False)
+    git('checkout', '-qb', 'nueva', cwd=p)
+    assert acciones.deshacer('.')[0] and not (p / 'uno.txt').exists() and (p / 'd' / '1.txt').exists()
 
 
 def test_despues_de_la_papelera_dice_que_no_es_lo_ultimo(p, papelera):  # noqa: F811
@@ -178,7 +224,63 @@ def test_dos_leyendo_al_mismo_archivo_no_mezclan(p, monkeypatch):   # noqa: F811
     assert os.listdir(p / 'exports') == ['todo.csv']
 
 
+def test_una_carpeta_donde_no_se_puede_trabar_no_es_otra_chispita(p, monkeypatch):    # noqa: F811
+    trabar = utils._trabar
+    monkeypatch.setattr(utils, 'ESPERA_TURNO', 0)
+    if os.name != 'nt':
+        monkeypatch.setattr(utils.fcntl, 'flock', lambda *a: (_ for _ in ()).throw(OSError(errno.ENOLCK, 'sin trabas')))
+        with open(p / 'app.py') as f:
+            assert trabar(f) is None
+    monkeypatch.setattr(utils, '_trabar', lambda archivo: None)
+    assert aplicar(crear('n.txt', 'x'))['bien']
+
+
+# Bajar un repo mientras pasa otra cosa
+
+@pytest.mark.parametrize('metodo', ['git', 'zip'])
+@pytest.mark.parametrize('estaba', [False, True])
+def test_bajar_un_repo_no_borra_lo_que_aparecio_mientras(p, tmp_path, monkeypatch, metodo, estaba):   # noqa: F811
+    def llega_algo():
+        (p / 'lib').mkdir(exist_ok=True)
+        (p / 'lib' / 'mio.txt').write_text('mío')
+    if estaba:
+        (p / 'lib').mkdir()
+    if metodo == 'git':
+        origen = tmp_path / 'origen'
+        origen.mkdir()
+        (origen / 'a.txt').write_text('a')
+        for orden in (['init', '-q'], ['add', '.'], ['commit', '-qm', '1']):
+            git(*orden, cwd=origen)
+        correr = repos.correr
+
+        def lento(args, **k):
+            llega_algo()
+            return correr(args, **k)
+        monkeypatch.setattr(repos, 'correr', lento)
+    else:
+        origen = tmp_path / 'juego.zip'
+        with zipfile.ZipFile(origen, 'w') as z:
+            z.writestr('juego/a.txt', 'a')
+        bajar = repos._descargar
+        monkeypatch.setattr(repos, '_descargar', lambda *a: (llega_algo(), bajar(*a))[1])
+    monkeypatch.setattr(repos, 'hay_git', lambda: True)
+    res = repos.bajar(origen.as_uri(), 'lib', metodo=metodo)
+    assert not res['ok'] and translator.get('repo_ya_existe').split('{')[0] in res['contenido']
+    assert os.listdir(p / 'lib') == ['mio.txt'] and not [n for n in os.listdir(p) if n.startswith('.chispita')]
+
+
+def test_bajar_un_repo_a_una_carpeta_vacia(p, repo_origen):     # noqa: F811
+    (p / 'lib').mkdir()
+    res = repos.bajar(repo_origen.as_uri(), 'lib', metodo='git')
+    assert res['ok'] and sorted(os.listdir(p / 'lib')) == ['.git', 'a.txt'] and not [n for n in os.listdir(p) if n.startswith('.chispita')]
+
+
 # Los textos
+
+@pytest.mark.parametrize('mas', ['', 'group_by: extension\n'])
+def test_output_to_escribe_siempre(p, mas):     # noqa: F811
+    assert aplicar(bloque('EXPORT_INVENTORY:.', mas + 'output_to: x.csv\nformat: csv'))['bien']
+    assert (p / 'exports' / 'x.csv').read_text(encoding='utf-8').count('\n') > 2
 
 @pytest.fixture
 def en_ingles():

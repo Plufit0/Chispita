@@ -107,8 +107,8 @@ older_than: 1y
 GOLDEN RULE: before moving, renaming or throwing away many files, send the same thing with dry_run: true, wait for the user to review it, and only then send the real one.
 
 MODIFIERS ("key: value" lines in the body). One the command does not use stops everything, because without it the command would do something else
-Filter (EXPORT_INVENTORY, EXPORT_SIZES, EXPORT_DUPLICATES, BATCH_RENAME and TRASH:folder; never in ELIMINAR or BATCH_MOVE): exclude and only (*.tmp, node_modules), depth, include_hidden, follow_junctions, min_size and max_size (KB, MB, GB), older_than and newer_than (d, w, m, y), by (mtime, atime or ctime).
-Show (only the PC tidying EXPORTs): format (text, csv, json or compact, the shortest), sort ("size desc", "mtime asc", "name"), top, group_by: extension, output_to: file (it stays in exports/).
+Filter (EXPORT_INVENTORY, EXPORT_SIZES, EXPORT_DUPLICATES, BATCH_RENAME and TRASH:folder; never in ELIMINAR or BATCH_MOVE): exclude and only (*.tmp, node_modules), depth, include_hidden, follow_junctions, min_size and max_size (KB, MB, GB), older_than and newer_than (d, w, m, y), by (mtime, atime or ctime; in EXPORT_DUPLICATES, hash or name).
+Show (only the PC tidying EXPORTs): format (text, csv, json or compact, the shortest), sort ("size desc", "mtime asc", "name"), top, group_by: extension (only in EXPORT_INVENTORY), output_to: file (it stays in exports/).
 Paths: base, to write the others relative to that folder (BATCH_MOVE and TRASH).
 Duplicates: hash_algo (md5, sha1, sha256), hash_sample: true (looks only at the start and the end).
 Safety: dry_run: true (shows what it would do), max_affected (file limit, 100 if not given), confirm: true (go over the limit).
