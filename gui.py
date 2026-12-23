@@ -917,7 +917,9 @@ class ChispitaGUI:
             with de_a_uno() as me_toca:
                 if not me_toca:
                     return False, None, []
-                res = deshacer.deshacer(project)
+                res = deshacer.deshacer(project, datos['dir'])
+                if res and res.get('cambio'):
+                    return True, res, []
                 git = {'dicho': []}
                 if res and res['commit'] and not res['fallas']:
                     git = run_git_commit(self.t('undo_commit'), silencioso=True, cwd=project)
@@ -928,6 +930,8 @@ class ChispitaGUI:
             return self._estado('status_problem_solo', 'alerta', ident.PROBLEMA)
         if res is None:
             return self._avisar('undo_nada', titulo='undo_title')
+        if res.get('cambio'):       # mientras miraba la pregunta se aplicó otra cosa: se pregunta por eso
+            return self.undo_ui()
         self._olvidar_resultado()
         self._ya_no_esta_hecho(project, res['dir'])
         bien, texto = acciones.contar_deshacer(res)

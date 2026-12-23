@@ -89,7 +89,7 @@ _FIN_PARECIDO = re.compile(_etiqueta('END|FIN').pattern + r'|(?<!\\)' + re.escap
 _SIGUE_NEW = re.compile(r'[^\n]*\n(?:[ \t]*(?:```\w*)?[ \t]*\r?\n)*(?=' + re.escape(TAG_NEW) + ')')
 _CERCA = re.compile(r'^[ \t]*(?:```+|~~~+)[\w+#.-]*[ \t]*$')
 _CON_CLAVES = ('.yml', '.yaml', '.env', '.ini', '.cfg', '.toml', '.md', '.txt', '.rst')     # "dry_run: true" puede ser lo que dice
-_CON_CERCAS = ('.md', '.markdown', '.mdx', '.rst', '.txt')     # acá las ``` pueden ser parte del texto
+_CON_CERCAS = ('.md', '.markdown', '.mdx', '.mdc', '.rst', '.txt', '.adoc', '.asciidoc', '.org', '.textile')     # acá las ``` pueden ser parte del texto
 
 
 def _limpiar_saltos_finales(raw):
@@ -256,22 +256,33 @@ def _bloques(texto):
             i += 1
 
 
+_ABRE_O_CIERRA = re.compile(r'^[ \t>]*(?:```+|~~~+)[^`]*$')
+_NO_LO_PIDE = re.compile(
+    r"\bno (?:l[oae]s? |se |te )?(?:hago|hice|borr\w*|elimin\w*|toqu?\w*|ejecut\w*|inclu\w*|corras|uses|recomiendo)\b|\btodav[ií]a no\b|\bconfirm"
+    r"|\bsi (?:quer[eé]s|quieres|prefer[ií]s|ya no)\b|\bpod(?:[eé]s|r[ií]as)\b|\bpuedes\b|\bopcional|\boptional|\bif you\b|\bnot yet\b"
+    r"|\b(?:do not|don't|won't|did not|didn't|you (?:can|could|may))\b", re.IGNORECASE)
+
+
 def _afuera_del_codigo(texto, bloques):
     """
     Los ELIMINAR sin cierre que están afuera del bloque de código, cuando otros comandos vinieron adentro: "eso no lo hago:
     ---ELIMINAR:viejo.py---" lo nombra y no lo pide, y no hay cómo saberlo.
     """
-    adentro, pos, sueltos, hay = False, 0, set(), False
+    adentro, pos, sueltos, hay, negados = False, 0, set(), False, set()
     for orden, _, cerrado, _, fin in bloques:
-        for linea in texto[pos:orden.inicio].split('\n'):
-            if _CERCA.match(linea):
+        previos = texto[pos:orden.inicio].split('\n')
+        for linea in previos:
+            if _ABRE_O_CIERRA.match(linea):
                 adentro = not adentro
+        ultimo = next((l for l in reversed(previos) if l.strip()), '')
+        if orden.nombre == 'ELIMINAR' and not cerrado and not adentro and _NO_LO_PIDE.search(ultimo):
+            negados.add(orden)
         pos = max(fin, orden.inicio)
         if adentro:
             hay = True
         elif orden.nombre == 'ELIMINAR' and not cerrado:
             sueltos.add(orden)
-    return sueltos if hay else set()
+    return sueltos | negados if hay else negados
 
 
 def _trae_algo(orden, cuerpo):
@@ -334,6 +345,10 @@ def sin_cercas(texto, ruta):
     return texto
 
 
+_DE_CODIGO = re.compile(r'\.(?:py|jsx?|tsx?|mjs|cjs|vue|svelte|gd|c|cc|cpp|h|hpp|cs|java|kt|rs|go|rb|php|lua|swift|dart|sh|bat|ps1|sql|html?|css|scss'
+                        r'|less|json|ya?ml|toml|ini|cfg|xml|csv|tscn|tres|godot|shader)$', re.IGNORECASE)
+
+
 def cercas_dudosas(texto, ruta):
     """
     Si las ``` no envuelven todo y nada más: hay código afuera, una frase antes o dos bloques seguidos. Sacarlas perdería
@@ -351,23 +366,41 @@ def cercas_dudosas(texto, ruta):
     if cercas[0] == 0:
         segunda = lineas[cercas[1]]
         return cercas[-1] != len(lineas) - 1 or len(cercas) > 2 and segunda.strip() in ('```', '~~~') and margen(segunda) <= margen(lineas[0])
-    return cercas[-1] == len(lineas) - 1 and margen(lineas[-1]) <= margen(lineas[0])
+    if cercas[-1] != len(lineas) - 1 or margen(lineas[-1]) > margen(lineas[0]):
+        return False
+    # Un README sin extensión puede terminar en un ejemplo. "Este es el archivo:" y el bloque, no
+    return cercas[0] == 1 and not lineas[0].startswith('#') or bool(_DE_CODIGO.search(ruta or ''))
 
 
-_DIFF = re.compile(r'\A\s*(?:diff --git [^\n]*\n(?:[^\n]*\n){0,4}?)?(?:--- \S[^\n]*\n\+\+\+ \S|@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@)')
-_BUSCAR_Y_CAMBIAR = re.compile(r'^<{5,}[ \t]*(?:SEARCH|ORIGINAL)\b.*^>{5,}[ \t]*(?:REPLACE|UPDATED)\b', re.MULTILINE | re.DOTALL)
-_SOLO_PUNTOS = re.compile(r'\s*(?:(?:#|//|--)[^\n]*\n\s*)*(?:\.\.\.|…)\s*')       # solo comentarios y "..."
+_DIFF = re.compile(
+    r'\A\s*(?:```(?:diff|patch)\b[^\n]*\n\s*)?(?:\*\*\* Begin Patch|\*\*\* (?:Update|Add) File:|Index: [^\n]*\n=+\s*\n|diff --git |--- \S[^\n]*\n\+\+\+ \S'
+    r'|@@[^\n]*\n(?=(?:[^\n]*\n)*?[+-])(?:[ +\\@-][^\n]*(?:\n|\Z)|\n)+\Z)')
+_CERCA_DIFF = re.compile(r'\A\s*```(?:diff|patch)\b')
+_BUSCAR_Y_CAMBIAR = re.compile(r'^<{5,}[ \t]*\S.*^={5,}[ \t]*\r?$.*^>{5,}[ \t]*\S', re.MULTILINE | re.DOTALL)
 _EN_VEZ_DEL_ARCHIVO = re.compile(
-    r'[\[<({]+[^\n]*\b(?:contenido|content|código|codigo|code|archivo|file)\b[^\n]*[\])>}]+', re.IGNORECASE)
+    r'(?!\{\{|\{%)[\[<({]+[^\n]*\b(?:contenido|content|código|codigo|code|archivo|file)\b[^\n]*[\])>}]+', re.IGNORECASE)
+_NO_CAMBIA = re.compile(
+    r'(?:#+|//+|/\*+|<!--|--|;+)?[ \t]*[\[({]*[ \t]*(?:(?:archivo |file )?(?:sin cambios|no (?:hay )?cambi(?:a|os)|no changes?(?: needed)?|unchanged)'
+    r'|(?:el |the )?(?:mismo contenido|contenido completo|same content|(?:full|complete|entire) (?:content|file)|archivo completo|c[oó]digo completo)\b[^\n=;]{0,40}'
+    r'|igual que antes|same as before)[ \t]*[.\])}]*[ \t]*(?:\*/|-->)?', re.IGNORECASE)
+_SOLO_PUNTOS = re.compile(r'\s*(?:(?:#|//|--)[^\n]*\n\s*)*(?:\.\.\.|…)\s*')       # solo comentarios y "..."
 
 
 def no_es_el_archivo(contenido, ruta):
     """Si lo que trae un CREAR son instrucciones para cambiar el archivo, o "[contenido completo]", y no el archivo."""
-    if (ruta or '').lower().endswith(('.diff', '.patch')):
+    ruta = (ruta or '').lower()
+    if ruta.endswith(('.diff', '.patch')):
         return False
-    olds, news = _OLD_PARECIDO.search(contenido), _NEW_PARECIDO.search(contenido)
-    return bool(olds and news or _DIFF.match(contenido) or _BUSCAR_Y_CAMBIAR.search(contenido) or _SOLO_PUNTOS.fullmatch(contenido) or
-                _EN_VEZ_DEL_ARCHIVO.fullmatch(contenido.strip()) and not re.search(r'[/=;:"]', contenido))
+    marcas = _OLD_PARECIDO.search(contenido) or _NEW_PARECIDO.search(contenido)
+    if ruta.endswith(_CON_CERCAS):          # un texto puede explicar cómo son: solo si empieza así
+        marcas = marcas and not contenido[:marcas.start()].strip()
+        conflicto = False
+    else:
+        conflicto = _BUSCAR_Y_CAMBIAR.search(contenido) or _CERCA_DIFF.match(contenido)
+    solo = contenido.strip()
+    return bool(marcas or conflicto or _DIFF.match(contenido) or _NO_CAMBIA.fullmatch(solo) or
+                _SOLO_PUNTOS.fullmatch(contenido) and not ruta.endswith('.pyi') or
+                _EN_VEZ_DEL_ARCHIVO.fullmatch(solo) and not re.search(r'[/=;:"]', solo))
 
 
 def _arreglar_espacios(texto):

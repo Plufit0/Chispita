@@ -115,7 +115,7 @@ def _llamar(nombre, a):
                                    historial=bool(a.get('historial')))
     if nombre == 'aplicar':
         return acciones.aplicar(a['supertexto'], a['carpeta'], simular=bool(a.get('simular')),
-                                commit=bool(a.get('commit')))
+                                commit=str(a.get('commit') or '').strip().lower() in ('true', '1', 'si', 'sí', 'yes'))
     raise LookupError(nombre)
 
 

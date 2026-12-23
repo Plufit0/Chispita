@@ -7,7 +7,7 @@ import pytest
 from conftest import RAIZ, git
 from test_nunca_mentir import FIN, NEW, OLD, aplicar, bloque, cambio, como_esta, crear, p, papelera  # noqa: F401
 
-from chispita_core import acciones, herramientas, io, simulacro, utils
+from chispita_core import acciones, deshacer, herramientas, io, simulacro, utils
 from chispita_core.i18n import translator
 
 
@@ -111,7 +111,6 @@ def test_la_explicacion_no_frena(p, charla):  # noqa: F811
 def test_deshacer_no_pierde_lo_que_se_agrego_despues_de_mover(p):  # noqa: F811
     assert aplicar(cambio('viejo.py', 'x', 'y') + bloque('BATCH_MOVE', 'viejo.py -> movido.py') + crear('viejo.py', 'nuevo'))['bien']
     (p / 'movido.py').write_text('y\nMI TRABAJO\n')
-    from chispita_core import deshacer
     assert deshacer.resumen(deshacer.ultimo('.'))['cambiados'] == ['movido.py']
     res = deshacer.deshacer('.')
     assert (p / 'viejo.py').read_text() == 'x\n' and not (p / 'movido.py').exists()
@@ -314,3 +313,145 @@ def test_el_simulacro_recorre_igual_que_el_disco(p):  # noqa: F811
 
 def test_nombres_que_windows_no_acepta():
     assert all(utils.nombre_imposible(n, True) for n in ('a:b.txt', 'a?.txt', 'nul', 'a.')) and not utils.nombre_imposible('a.txt', True)
+
+
+# Segunda vuelta
+
+@pytest.mark.parametrize('malo,real', [('backups', 'Backup'), ('foto_importantes', 'fotos_importantes'), ('tesis-final.docx', 'tesis final.docx'),
+                                       ('proyectos.psd', 'proyecto.psd')])
+def test_un_exclude_casi_igual_a_uno_que_esta(p, papelera, malo, real):  # noqa: F811
+    (p / 'd' / real).mkdir()
+    (p / 'd' / real / 'z.zip').write_text('z')
+    frena(p, bloque('TRASH:d', f'exclude: {malo}\nmin_size: 1B'))
+
+
+def test_un_exclude_que_no_encontro_nada_se_dice(p, papelera, capsys):  # noqa: F811
+    assert aplicar(bloque('TRASH:d', 'exclude: node_modules'))['bien']
+    assert 'node_modules' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('cuerpo', [
+    '(sin cambios)', 'Contenido completo del archivo aquí', '# Contenido completo del archivo', '# full content of the file here',
+    '*** Begin Patch\n*** Update File: viejo.py\n@@\n-x = 1\n+x = 5\n*** End Patch', '@@\n-x = 1\n+x = 5\n y = 2',
+    '```diff\n-x = 1\n+x = 5\n```', 'Index: viejo.py\n===\n--- viejo.py\n+++ viejo.py\n@@ -1 +1 @@\n-x\n+y', f'{NEW}\nx = 5',
+    '<<<<<<< HEAD\nx = 1\n=======\nx = 2\n>>>>>>> nueva'])
+@pytest.mark.parametrize('ruta', ['n.py', 'viejo.py'])
+def test_mas_cosas_que_no_son_el_archivo(p, ruta, cuerpo):  # noqa: F811
+    frena(p, crear(ruta, cuerpo))
+
+
+FUNCIONES = [f'def f{i}():\n    a = {i}\n    return a * {i}\n' for i in range(30)]
+
+
+@pytest.mark.parametrize('frase', ['# f20 a f29: igual que antes', '# omitido por brevedad', '# truncated for brevity', '# mantené el resto como está',
+                                   '# no toqué lo demás', '# el resto te lo paso en el próximo mensaje', '# (sigue en la parte 2)',
+                                   '""" ... resto igual ... """', '# idem original', '# etc etc'])
+@pytest.mark.parametrize('quedan', [2, 20])
+def test_omisiones_con_otras_palabras(p, frase, quedan):  # noqa: F811
+    (p / 'f.py').write_text('\n'.join(FUNCIONES))
+    frena(p, crear('f.py', '\n'.join(FUNCIONES[:quedan]) + '\n' + frase))
+    assert aplicar(crear('f.py', '\n'.join(FUNCIONES) + '\n' + frase.replace('...', '')))['bien']     # si no falta nada, es un comentario
+
+
+@pytest.mark.parametrize('despues', ['renombrar', 'borrar'])
+def test_deshacer_una_carpeta_movida_que_ya_no_esta(p, despues):  # noqa: F811
+    assert aplicar(bloque('BATCH_MOVE', 'src -> lib') + cambio('lib/uno.py', 'uno', 'dos'))['bien']
+    if despues == 'renombrar':
+        os.rename('lib', 'biblioteca')
+    else:
+        import shutil
+        shutil.rmtree('lib')
+    bien, texto = acciones.deshacer('.')
+    assert not bien and translator.get('undo_listo') not in texto
+    assert not (p / 'src').exists() and not (p / 'lib').exists()
+
+
+@pytest.mark.parametrize('cerca', ['```text title="cambios"', '```chispita v3', '```{.text}', '```plain text', ''])
+def test_no_borra_lo_que_dijo_que_no_borraba(p, cerca):  # noqa: F811
+    cierre = '```' if cerca else ''
+    frena(p, f'{cerca}\n{cambio("src/uno.py", "uno", "dos")}{cierre}\n\nEsto NO lo hago todavía, confirmame antes:\n\n---ELIMINAR:viejo.py---\n')
+
+
+@pytest.mark.parametrize('de,a', [('.env.example', '.env'), ('.env.txt', '.env'), ('.gitignore.txt', '.gitignore'), ('Dockerfile.txt', 'Dockerfile'),
+                                  ('LICENSE.md', 'docs/LICENSE'), ('app.log', 'app.log.1'), ('libro.1', 'libro.2')])
+def test_nombres_sin_extension_a_proposito(p, de, a):  # noqa: F811
+    (p / de).write_text('x')
+    assert aplicar(bloque('BATCH_MOVE', f'{de} -> {a}'))['bien'] and (p / a).read_text() == 'x'
+
+
+@pytest.mark.parametrize('ruta,real,viejo,nuevo', [
+    ('a.md', '## Instalación rápida', 'Instalación rápida', 'Instalación'), ('a.h', '#define MAX(a) 4', 'define MAX(a) 4', 'define MAX(a) 8'),
+    ('a.css', '#menu { color: red; }', 'menu { color: red; }', 'menu { color: blue; }'), ('a.txt', '-- comprar pan', 'comprar pan', 'comprar leche'),
+    ('a.py', '# Autor: Juan', 'Autor: Juan', 'Autor: Ana')])
+def test_lo_que_no_es_codigo_comentado_se_cambia(p, ruta, real, viejo, nuevo):  # noqa: F811
+    (p / ruta).write_bytes((real + '\n').encode())
+    assert aplicar(cambio(ruta, viejo, nuevo))['bien']
+    assert (p / ruta).read_bytes().decode() == real.replace(viejo, nuevo) + '\n'
+
+
+@pytest.mark.parametrize('ruta,texto', [('README', '# Proyecto\n\nCorrer:\n\n```\nnpm i\n```'), ('CLAUDE.local', '# Reglas\n```\nnpm i\n```'), ('regla.mdc', 'Usar así:\n\n```\nx\n```'),
+                                        ('t/base.html', '{{ content }}'), ('a.pyi', '...'),
+                                        ('guia.md', f'Se escribe así:\n\n{OLD}\nviejo\n{NEW}\nnuevo\n')])
+def test_archivos_completos_que_no_hay_que_frenar(p, ruta, texto):  # noqa: F811
+    assert aplicar(crear(ruta, texto))['bien'] and (p / ruta).read_bytes().decode().strip() == texto.strip()
+
+
+@pytest.mark.parametrize('final', ['ELIMINAR', 'TRASH'])
+def test_una_carpeta_que_quedo_vacia_sigue_estando(p, papelera, final):  # noqa: F811
+    texto = bloque('BATCH_MOVE', 'd/1.txt -> z/1.txt') + bloque('BATCH_MOVE', 'z/1.txt -> 1.txt') + bloque(f'{final}:z')
+    assert aplicar(bloque('CONFIG', 'dry_run: true') + texto)['bien'] and not (p / '1.txt').exists()
+    assert aplicar(texto)['bien'] and not (p / 'z').exists() and (p / '1.txt').exists()
+
+
+def test_borrar_crear_y_vaciar_una_carpeta(p):  # noqa: F811
+    assert aplicar(bloque('ELIMINAR:d') + crear('d/a.txt', 'x') + bloque('BATCH_MOVE', 'd/a.txt -> a.txt'))['bien']
+    assert (p / 'a.txt').read_text() == 'x' and os.listdir(p / 'd') == []
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='los enlaces piden permisos')
+def test_un_enlace_borrado_o_movido_ya_no_lleva_a_ningun_lado(p):  # noqa: F811
+    os.symlink('d', p / 'l')
+    res = aplicar(bloque('ELIMINAR:l') + crear('l/a.txt', 'hola'))
+    assert res['bien'], res['informe']
+    assert not os.path.islink(p / 'l') and (p / 'l' / 'a.txt').exists() and not (p / 'd' / 'a.txt').exists()
+    (p / 'l' / 's').mkdir()
+    os.symlink('src', p / 'e')
+    assert aplicar(bloque('BATCH_MOVE', 'e -> f') + bloque('BATCH_MOVE', 'viejo.py -> e/sub/'))['bien']
+    assert (p / 'e' / 'sub' / 'viejo.py').exists() and not (p / 'src' / 'sub').exists()
+    os.symlink('d', p / 'k')
+    assert aplicar(bloque('BATCH_MOVE', 'k -> k/otro'))['bien'] and acciones.deshacer('.')[0] and os.path.islink(p / 'k')
+    frena(p, bloque('BATCH_MOVE', 'd -> k/adentro/'))
+    frena(p, bloque('CONFIG', 'dry_run: true') + bloque('BATCH_MOVE', 'k -> m') + bloque('ELIMINAR:k/1.txt'))
+
+
+@pytest.mark.parametrize('comando', [crear('%USERPROFILE%/n.txt', 'x'), crear('$HOME/n.txt', 'x'), crear('${HOME}/n.txt', 'x'), crear('$env:TEMP/n.txt', 'x')])
+def test_crear_en_una_variable(p, comando):  # noqa: F811
+    frena(p, comando)
+
+
+def test_rutas_con_signo_pesos_que_si_son(p):  # noqa: F811
+    assert aplicar(crear('app/$id.tsx', 'x') + crear('$id.tsx', 'x') + crear('$lib/a.ts', 'x'))['bien']
+
+
+def test_deshacer_solo_lo_que_se_mostro(p):  # noqa: F811
+    aplicar(crear('uno.txt', '1'))
+    mostrado = deshacer.ultimo('.')['dir']
+    aplicar(crear('dos.txt', '2'))
+    antes = como_esta(p)
+    assert deshacer.deshacer('.', mostrado) == {'cambio': True} and como_esta(p) == antes
+
+
+@pytest.mark.parametrize('real,viejo', [('a\n\tx = 1\n\ty = 2\nb\n', '    x = 1\n    y = 2'), ('a\nx = 1   \nb\n', 'x = 1'), ('a\nx = \u201cx\u201d\nb\n', 'x = "x"')])
+def test_borrar_un_renglon_parecido_tampoco_deja_uno_vacio(p, real, viejo):  # noqa: F811
+    (p / 'a.txt').write_bytes(real.encode())
+    assert aplicar(cambio('a.txt', viejo, ''))['bien']
+    assert (p / 'a.txt').read_bytes() == b'a\nb\n'
+
+
+def test_una_carpeta_donde_antes_habia_un_archivo(p):  # noqa: F811
+    texto = bloque('BATCH_MOVE', 'viejo.py -> z/') + bloque('BATCH_MOVE', 'z -> viejo.py') + bloque('BATCH_RENAME:viejo.py', 'pattern: (\\w+)\\.py\ntemplate: {1}2.py')
+    assert aplicar(bloque('CONFIG', 'dry_run: true') + texto)['bien'] and aplicar(texto)['bien']
+    assert (p / 'viejo.py' / 'viejo2.py').exists()
+    texto = bloque('BATCH_MOVE', 'd -> e/b') + bloque('BATCH_MOVE', 'e -> d') + bloque('BATCH_MOVE', 'app.py -> d/1.txt/')
+    assert aplicar(bloque('CONFIG', 'dry_run: true') + texto)['bien'] and aplicar(texto)['bien']
+    assert (p / 'd' / '1.txt' / 'app.py').exists()

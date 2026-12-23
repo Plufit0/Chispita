@@ -49,7 +49,8 @@ class Simulacro:
         self.editados = set()   # lo que escribe o borra un paso, para comprobar al final que quedó así
         self.cortos = {}        # ruta -> (renglones antes, renglones ahora)
         self.recodificados = {}     # ruta -> la letra que obligó a cambiarle el formato de texto
-        self.madres = set()     # carpetas con algo puesto por un paso anterior
+        self.madres = set()     # carpetas que seguro están, porque un paso anterior puso algo ahí: también si después quedó vacía
+        self.sin_enlace = set()     # enlaces que un paso anterior borró o movió
         self._carpetas = {}
 
     # --- Qué hay ---
@@ -58,20 +59,36 @@ class Simulacro:
         """La ruta completa, sin enlaces en el camino: la misma carpeta se puede nombrar de dos maneras."""
         completa = os.path.abspath(limpiar_ruta(ruta))
         madre, nombre = os.path.split(completa)
-        if madre not in self._carpetas:
-            self._carpetas[madre] = os.path.realpath(madre)
-        completa = os.path.join(self._carpetas[madre], nombre)
-        if seguir and os.path.islink(completa):
+        completa = os.path.join(self._de_verdad(madre), nombre)
+        if seguir and os.path.islink(completa) and os.path.normcase(completa) not in self.sin_enlace:
             completa = os.path.realpath(completa)
         clave = os.path.normcase(completa)
         self.como.setdefault(clave, completa)
         return clave
 
+    def _de_verdad(self, carpeta):
+        """La carpeta sin enlaces en el camino. Los que un paso anterior borró o movió ya no llevan a ningún lado."""
+        if carpeta not in self._carpetas:
+            madre, nombre = os.path.split(carpeta)
+            if not self.sin_enlace or madre == carpeta:
+                self._carpetas[carpeta] = os.path.realpath(carpeta)
+            else:
+                completa = os.path.join(self._de_verdad(madre), nombre)
+                self._carpetas[carpeta] = os.path.realpath(completa) if (
+                    os.path.normcase(completa) not in self.sin_enlace and os.path.islink(completa)) else completa
+        return self._carpetas[carpeta]
+
+    def _si_era_enlace(self, clave):
+        if clave not in self.sin_enlace and os.path.islink(self.como.get(clave, clave)):
+            self.sin_enlace.add(clave)
+            self._carpetas.clear()
+
     def foto(self):
-        return (dict(self.textos), dict(self.movidos), set(self.editados), set(self.madres), dict(self.cortos), dict(self.recodificados))
+        return (set(self.sin_enlace), dict(self.textos), dict(self.movidos), set(self.editados), set(self.madres), dict(self.cortos), dict(self.recodificados))
 
     def volver_a(self, foto):
-        self.textos, self.movidos, self.editados, self.madres, self.cortos, self.recodificados = foto
+        self.sin_enlace, self.textos, self.movidos, self.editados, self.madres, self.cortos, self.recodificados = foto
+        self._carpetas.clear()
 
     def _estado(self, clave):
         """True/False si estaría o no por algún paso anterior; None si hay que mirar en el disco."""
@@ -104,14 +121,14 @@ class Simulacro:
 
     def _existe(self, clave):
         esta = self._estado(clave)
-        return bool(os.path.lexists(self._en_disco(clave)) if esta is None else esta) or bool(self._puestos(clave))
+        return bool(os.path.lexists(self._en_disco(clave)) if esta is None else esta) or clave in self.madres
 
     def existe(self, ruta):
         return self._existe(self.clave(ruta))
 
     def es_carpeta(self, ruta):
         clave = self.clave(ruta)
-        return bool(self._puestos(clave)) or self._estado(clave) is None and os.path.isdir(self._en_disco(clave))
+        return clave in self.madres or self._estado(clave) is None and os.path.isdir(self._en_disco(clave))
 
     def es_enlace(self, ruta):
         clave = self.clave(ruta)
@@ -140,6 +157,9 @@ class Simulacro:
         for r in self._puestos(clave):
             nombre, _, mas = self.como.get(r, r)[len(clave):].strip(os.sep).partition(os.sep)
             nombres[nombre] = bool(mas) or self.textos.get(r) is None and (self.movidos[r] is BAJADO or os.path.isdir(self.movidos[r]))
+        for r in self.madres:
+            if os.path.dirname(r) == clave and r != clave:
+                nombres[os.path.basename(self.como.get(r, r))] = True
         dirs, files = sorted(n for n, c in nombres.items() if c), sorted(n for n, c in nombres.items() if not c)
         yield base, dirs, files
         for d in dirs:
@@ -152,7 +172,8 @@ class Simulacro:
         madre = os.path.dirname(clave)
         while madre not in self.madres and madre != os.path.dirname(madre):
             self.madres.add(madre)
-            madre = os.path.dirname(madre)
+            self.como.setdefault(madre, os.path.dirname(self.como.get(clave, clave)))
+            clave, madre = madre, os.path.dirname(madre)
 
     def _vaciar(self, clave):
         """Ahí ya no queda nada."""
@@ -160,6 +181,8 @@ class Simulacro:
             self.textos.pop(r, None)
             self.movidos.pop(r, None)
         self.editados -= {r for r in self.editados if tapa(clave, r)}
+        self.madres -= {r for r in self.madres if tapa(clave, r)}
+        self._si_era_enlace(clave)
         self.textos[clave] = None
         self.editados.add(clave)
 
@@ -168,7 +191,7 @@ class Simulacro:
             return self.textos[clave]
         real = self._en_disco(clave)
         if self._estado(clave) is not None or not os.path.exists(real):
-            if self._puestos(clave):
+            if clave in self.madres:
                 raise NoSePuede(translator.get('io_es_carpeta'))
             raise NoEsta(translator.get('io_no_existe'))
         revisar_que_se_pueda_escribir(real)
@@ -187,7 +210,7 @@ class Simulacro:
         except NoSePuede:
             if self.es_carpeta(ruta):
                 raise
-        if self._puestos(clave):
+        if clave in self.madres:
             raise NoSePuede(translator.get('io_es_carpeta'))
         if self.en_el_medio(clave):
             raise NoSePuede(translator.get('io_archivo_en_el_medio'))
@@ -218,7 +241,7 @@ class Simulacro:
     def en_el_medio(self, ruta):
         """Si alguna de las carpetas de esa ruta es en realidad un archivo."""
         carpeta = os.path.dirname(self.clave(ruta))
-        while carpeta != os.path.dirname(carpeta):
+        while carpeta not in self.madres and carpeta != os.path.dirname(carpeta):
             if self.textos.get(carpeta) or self._estado(carpeta) is None and os.path.isfile(self._en_disco(carpeta)):
                 return True
             carpeta = os.path.dirname(carpeta)
@@ -268,8 +291,11 @@ class Simulacro:
         adentro = [r for r in {*self.textos, *self.movidos, *self.editados} if tapa(origen, r)]
         valores = [(r, self.textos.pop(r, BAJADO), self.movidos.pop(r, None), r in self.editados) for r in adentro]
         self.editados -= set(adentro)
-        self.textos.pop(destino, None)
+        carpetas = {r for r in self.madres if tapa(origen, r)}
+        self.madres -= carpetas
+        self._si_era_enlace(origen)
         if real and os.path.lexists(real):
+            self.textos.pop(destino, None)      # si no, sigue anotado que lo que hay hoy ahí en el disco ya no estará
             self.movidos[destino] = real
         for r, texto, movido, editado in valores:
             nueva = destino + r[len(origen):]
@@ -284,6 +310,9 @@ class Simulacro:
                 self.editados.add(nueva)
             if self.textos.get(nueva) is not None or nueva in self.movidos:
                 self._poner(nueva)
+        for r in carpetas:
+            self.madres.add(destino + r[len(origen):])
+            self.como[destino + r[len(origen):]] = self.como[destino] + self.como.get(r, r)[len(origen):]
         self._poner(destino)
         self.textos[origen] = None
         self.editados.add(origen)
@@ -308,7 +337,7 @@ class Simulacro:
                     with open(ruta, 'rb') as f:
                         bien = f.read() == esperado[0].encode(esperado[1])
                 else:
-                    bien = os.path.lexists(ruta) == (clave in self.movidos or bool(self._puestos(clave)))
+                    bien = os.path.lexists(ruta) == (clave in self.movidos or clave in self.madres)
             except OSError:
                 bien = False
             if not bien:

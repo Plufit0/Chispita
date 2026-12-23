@@ -135,9 +135,18 @@ _EN_SU_LUGAR = re.compile(
     r" (?:existentes?|anterior(?:es)?|original(?:es)?|de antes)|(?:existing|previous|original|other) (?:code|content|functions|methods|classes|imports))\W*$"
     r"|^\W*(?:sin cambios|no changes?|unchanged|omitted|omitid[oa]s?|(?:queda |sigue )?igual(?: que (?:antes|arriba))?|(?:the )?same(?: as (?:before|above))?"
     r"|todo lo dem[aá]s(?: \w+)?|everything else(?: \w+)*|(?:el )?resto(?: igual)?|(?:the )?rest|lo mismo(?: de antes| que antes)?)\W*$")
+# No nombra nada, pero avisa que falta: vale si además se perdió código
+_POR_BREVEDAD = re.compile(
+    r"\bpor brevedad\b|\bfor brevity\b|\bomitid[oa]s?\b|\bomitted\b|\btruncad[oa]\b|\btruncated\b|\brecortad[oa]\b|\bsnip(?:ped)?\b"
+    r"|\bigual(?:es)? que antes\b|\bsame as before\b|\b(?:el|al|the) rest(?:o)?\b|\blo dem[aá]s\b|\beverything else\b|\bpr[oó]xim[oa] (?:mensaje|parte|respuesta)\b"
+    r"|\bnext (?:message|part)\b|\b(?:parte|part) \d|\bsin (?:cambios|tocar|modificar)\b|\bunchanged\b|\bcomo est(?:[aá]|aban?)\b")
 _AL_FINAL_DEL_RENGLON = re.compile(r"(?<=[\s;{(])(?:#|//|/\*)[ \t]*(?=\S)")
 _CUERPO_VACIO = re.compile(r"[{(\[][ \t]*(?:/\*|//)?[ \t]*(?:\.\.\.|…)[^\w]*[})\]][;,]?$")
 _DEFINE = re.compile(r'\b(?:def|class|function|func|fn|sub|interface|struct|enum|signal|const)[ \t]+([A-Za-z_]\w*)')
+
+
+_CIERRA_ALGO = re.compile(r'(?:#|//|--|/\*|<!--)[ \t!]*(?:end|fin|vim|endregion|sourceMappingURL|eof|/)\b', re.IGNORECASE)
+_TEXTO_CON_PUNTOS = re.compile(r'''(?:"""|\'\'\')[ \t]*(?:\.\.\.|…).*(?:"""|\'\'\')$''')
 
 
 class _Perdida:
@@ -152,10 +161,10 @@ class _Perdida:
     def mucho(self):
         return self.falta > self.tenia * 0.4 and self.tiene < self.tenia * 0.6
 
-    def hay_menos(self):
+    def hay_menos(self, cuantos=1):
         """Si quedaron menos renglones de código, sin contar los comentarios."""
         antes, ahora = (sum(1 for l in map(str.strip, t.split('\n')) if l and not _COMENTARIO.match(l)) for t in (self.viejo, self.nuevo))
-        return ahora < antes
+        return antes - ahora >= cuantos
 
     def alguna_definicion(self):
         return any(not re.search(r'\b' + n + r'\b', self.nuevo) for n in set(_DEFINE.findall(self.viejo)))
@@ -163,7 +172,7 @@ class _Perdida:
 
 def _que_tan_omision(renglon, antes, ruta):
     """0: no lo parece. 1: comentario común que termina en puntos. 2: nombra "otras funciones". 2.5: dice que ahí va lo de
-    antes, sin puntos. 3: está en lugar de algo."""
+    antes, sin puntos. 3: está en lugar de algo. 2.4: "por brevedad", "el resto"."""
     comentario = _COMENTARIO.match(renglon)
     de_python = ruta.lower().endswith(('.py', '.pyi'))
     texto_comun = ruta.lower().endswith(('.md', '.txt', '.rst', '.markdown'))
@@ -178,6 +187,8 @@ def _que_tan_omision(renglon, antes, ruta):
             return 3
         if termina and nombra or _EN_SU_LUGAR.search(bajo):       # sin puntos puede ser un comentario común: "# Mantener la configuración actual"
             return 2.5
+        if not nombra and _POR_BREVEDAD.search(bajo):
+            return 2.4
         return 2 if nombra else 1 if empieza or termina else 0
     if _SOLO_PUNTOS.match(renglon):
         # En Python "..." es un cuerpo vacío si está abajo de un "def ...:"
@@ -200,6 +211,9 @@ def _renglon_resumido(nuevo, viejo, ruta='', archivo=None):
         antes, anterior = anterior, renglon or anterior
         if not 2 < len(renglon) < 200:
             continue
+        if _TEXTO_CON_PUNTOS.match(renglon) and (_DICE_RESTO.search(renglon.lower()) or _NOMBRA_LO_VIEJO.search(renglon.lower())) and (
+                renglon not in archivo):
+            return renglon
         comentario = _COMENTARIO.match(renglon)
         con_puntos = '...' in renglon or '…' in renglon
         if not comentario and not con_puntos and '#' not in renglon and '//' not in renglon and '/*' not in renglon:
@@ -216,8 +230,14 @@ def _renglon_resumido(nuevo, viejo, ruta='', archivo=None):
         perdida = perdida or _Perdida(nuevo, viejo)
         if renglon in perdida.estaban or renglon in archivo or not perdida.falta:
             continue
-        if cuanto == 3 or perdida.mucho() or cuanto >= 2 and perdida.alguna_definicion() or cuanto == 2.5 and perdida.hay_menos():
+        if cuanto == 3 or perdida.mucho() or cuanto >= 2 and perdida.alguna_definicion() or cuanto == 2.5 and perdida.hay_menos() or (
+                cuanto == 2.4 and perdida.hay_menos(5)):
             return renglon
+    # Termina en un comentario que no estaba, y falta código: "# idem original", "# continúa abajo", dicho como sea
+    ultimo = next((r.strip() for r in reversed(nuevo.split('\n')) if r.strip()), '')
+    if len(ultimo) < 200 and _COMENTARIO.match(ultimo) and ultimo not in archivo and not _CIERRA_ALGO.match(ultimo) and not ruta.lower().endswith(
+            ('.md', '.markdown', '.mdx', '.txt', '.rst')) and (perdida or _Perdida(nuevo, viejo)).hay_menos(5):
+        return ultimo
     return None
 
 
@@ -399,6 +419,15 @@ def _corta(crudo, m):
                   and (b[0] == '-' or b[1].isdigit() and hallado[-1].isdigit())))
 
 
+def _es_comentario(antes, ruta):
+    """Si lo que hay antes en el renglón lo hace un comentario. "## Título", "#menu" y "#define" no lo son."""
+    ruta, antes = ruta.lower(), antes.strip(' \t\ufeff')
+    if ruta.endswith(('.md', '.markdown', '.mdx', '.txt', '.rst')) or antes.startswith('#') and ruta.endswith(
+            ('.css', '.scss', '.less', '.c', '.h', '.cpp', '.hpp', '.cc', '.cs', '.html')):
+        return False
+    return bool(re.fullmatch(r'#+|//+|--|;+|<!--|/\*+', antes))
+
+
 def _casi_igual(crudo, viejo, nuevo):
     """
     El reemplazo cuando lo único distinto es cómo quedó el texto al pasar por un chat: comillas tipográficas, espacios
@@ -421,6 +450,8 @@ def _casi_igual(crudo, viejo, nuevo):
         raise NoSePuede(_t('io_varias_veces', n=len(donde), lineas=', '.join(str(i + 1) for i in donde[:6])))
     i = donde[0]
     reales = lineas[i:i + len(de)]
+    if not nuevo:                   # se borran renglones enteros
+        return '\n'.join(lineas[:i] + lineas[i + len(de):])
     a = nuevo.split('\n')
     if not viejo.split('\n')[0].strip() and not a[0].strip():
         a.pop(0)
@@ -471,7 +502,7 @@ def reemplazar_texto(crudo, viejo, nuevo, ruta=''):
             fin = crudo.find('\n', m.end())
             raise NoSePuede(_t('io_corta_palabra', n=crudo.count('\n', 0, m.start()) + 1,
                                real=crudo[renglon:fin if fin >= 0 else len(crudo)].strip()[:200]))
-        if re.fullmatch(r'[ \t\ufeff]*(?:#+|//+|--|;+|<!--|/\*+)[ \t]*', crudo[renglon:m.start()]) and not _COMENTARIO.match(viejo.strip()):
+        if _es_comentario(crudo[renglon:m.start()], ruta) and re.search(r'[=({]', viejo) and not _COMENTARIO.match(viejo.strip()):
             # "puerto = 80" está solo adentro de "# puerto = 80": cambiar un comentario no hace lo que se pidió
             fin = crudo.find('\n', m.end())
             raise NoSePuede(_t('io_en_comentario', n=crudo.count('\n', 0, m.start()) + 1,
@@ -487,7 +518,7 @@ def reemplazar_texto(crudo, viejo, nuevo, ruta=''):
             nuevo = '\n'.join([primero] + [margen + l if l.strip() else l for l in resto])
         if not nuevo and not crudo[renglon:m.start()].strip(' \t\ufeff') and crudo[m.end() - 1] != '\n':
             # Se borran renglones enteros: si no, quedaría uno vacío en su lugar
-            salto = re.compile(r'\r?\n').match(crudo, m.end())
+            salto = re.compile(r'[ \t]*\r?\n').match(crudo, m.end())
             if salto:
                 return crudo[:renglon] + ('\ufeff' if crudo[renglon:m.start()].startswith('\ufeff') else '') + crudo[salto.end():]
         if '\r\n' in m.group() or ('\n' not in m.group() and '\r\n' in crudo):
@@ -714,7 +745,7 @@ def _git(cwd, *args, **kw):
 # Lo que no se guarda solo en una versión: una vez adentro de git, borrarlo no lo saca, y si el proyecto se publica se ve
 _SECRETO = re.compile(
     r'^(?:\.env(?!\.(?:example|sample|template|dist|ejemplo)$)(?:[. _-].*)?|\.envrc|.+\.(?:env~?|pem|key|p8|p12|pfx|jks|keystore|kdbx|ppk)|id_(?:rsa|dsa|ecdsa|ed25519)'
-    r'|(?:credentials?|credencial(?:es)?|claves?|contrase[nñ]as?|passwords?|tokens?|creds|secretos?|api[-_]?keys?|cookies)(?:\.(?:json|txt|csv|ya?ml|ini|toml|xlsx?|docx?))?|.*firebase-adminsdk.*\.json|client_secret.*\.json|service[-_]?account.*\.json|secrets?\.(?:json|ya?ml|toml|ini|txt)'
+    r'|(?:credentials?|credencial(?:es)?|claves?|contrase[nñ]as?|passwords?|tokens?|creds|auth|secretos?|api[-_]?keys?|cookies)(?:\.(?:json|txt|csv|ya?ml|ini|toml|xlsx?|docx?))?|.*firebase-adminsdk.*\.json|client_secret.*\.json|service[-_]?account.*\.json|secrets?\.(?:json|ya?ml|toml|ini|txt)'
     r'|\.netrc|\.pypirc|\.git-credentials|\.htpasswd)$', re.IGNORECASE)
 MAX_BYTES_GIT = 50 * 1024 * 1024
 _NO_EN_UN_REPO_NUEVO = ('node_modules/', 'venv/', '.venv/', '__pycache__/', '.godot/')

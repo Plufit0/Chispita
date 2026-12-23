@@ -166,6 +166,8 @@ class Respaldo:
     def movido(self, de, a):
         """Se llama antes de mover, y listo() después; si al final no se movió, al deshacer se saltea."""
         self._lugar()
+        if os.path.islink(de):      # si va a parar adonde el mismo enlace apunta, después por ese camino ya no se llega
+            a = os.path.join(os.path.realpath(os.path.dirname(a)), os.path.basename(a))
         self._paso('movido', os.path.abspath(a), de=os.path.abspath(de))
 
     def listo(self):
@@ -341,7 +343,7 @@ def _revertir(carpeta, pasos, huellas):
                 trabadas += rutas           # va después de algo que no se pudo: se hace en el próximo intento, en orden
                 continue
             try:
-                perdido = _revertir_uno(carpeta, p, huellas)
+                perdido = _revertir_uno(carpeta, p, huellas, [q['ruta'] for q in pasos if q['que'] == 'movido' and q['n'] < p['n']])
             except OSError as e:
                 fallas.append((p['ruta'], e))
                 trabadas += rutas
@@ -358,7 +360,7 @@ def _revertir(carpeta, pasos, huellas):
     return fallas, perdidos
 
 
-def _revertir_uno(carpeta, p, huellas):
+def _revertir_uno(carpeta, p, huellas, movidas=()):
     """Deshace un paso. Devuelve la ruta que ya no se puede devolver, o None."""
     ruta, n = p['ruta'], p['n']
     copia = os.path.join(carpeta, p['copia']) if p.get('copia') is not None else None
@@ -380,6 +382,13 @@ def _revertir_uno(carpeta, p, huellas):
         llevar(copia, ruta)
     else:
         if copia is not None and not os.path.exists(copia):
+            return ruta
+        if copia is not None and not os.path.lexists(ruta) and any(
+                (ruta == m or ruta.startswith(m + os.sep)) and not os.path.lexists(m) for m in movidas):
+            # La carpeta que se había movido ya no está donde quedó: hacerla de nuevo con este solo archivo la haría pasar por entera
+            destino = os.path.join(_guardados(carpeta), str(n))
+            os.makedirs(destino, exist_ok=True)
+            shutil.copy2(copia, os.path.join(destino, os.path.basename(ruta)))
             return ruta
         huella = None if huellas is None else p.get('huella') or huellas.pop(ruta, None)
         # Lo que la persona le hizo después no se pierde
@@ -416,8 +425,9 @@ def _apartar(carpeta, ruta, n, copiar=False):
         llevar(ruta, destino)
 
 
-def deshacer(carpeta):
+def deshacer(carpeta, cual=None):
     """
+    Si 'cual' (el 'dir' que se le mostró a la persona) ya no es lo último, no toca nada y devuelve {'cambio': True}.
     Deshace la última ejecución en esa carpeta. Devuelve None si no hay nada, o
     {'resumen', 'fallas': [(ruta, error)], 'perdidos': [ruta], 'guardado': carpeta o None, 'commit', 'solo_ajeno', 'quedan',
     'dir'}.
@@ -427,6 +437,8 @@ def deshacer(carpeta):
     datos = ultimo(carpeta)
     if datos is None:
         return None
+    if cual and datos['dir'] != cual:
+        return {'cambio': True}
     que = resumen(datos)
     fallas, perdidos = _revertir(datos['dir'], datos['pasos'], datos['huellas'])
     guardado = _guardados(datos['dir'])

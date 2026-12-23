@@ -160,6 +160,9 @@ def motivo_prohibido(ruta, windows=os.name == 'nt'):
     """
     if re.match(r'~[\w.-]*(?:[/\\]|$)', ruta):        # "~/x" es la carpeta personal, no una que se llama "~"
         return 'io_afuera'
+    primero = re.split(r'[/\\]', ruta)[0]
+    if re.fullmatch(r'%\w+%|\$(?:[A-Z_]{3,}|\{\w+\}|env:\w+)', primero) and not os.path.lexists(primero):
+        return 'io_ruta_variable'
     base = _de_verdad(os.getcwd())
     completa = os.path.abspath(ruta)
     lugares = [os.path.join(os.path.realpath(os.path.dirname(completa)), os.path.basename(completa))]
