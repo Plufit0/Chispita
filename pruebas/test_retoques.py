@@ -99,7 +99,7 @@ def test_despues_de_la_papelera_dice_que_no_es_lo_ultimo(p, papelera):  # noqa: 
     bien, texto = acciones.deshacer('.')
     assert not bien and (p / 'n.txt').exists(), 'el primero solo avisa'
     bien, texto = acciones.deshacer('.')
-    assert translator.get('undo_no_es_lo_ultimo').format(l=os.path.join('logs', 'a.tmp')) in texto and not (p / 'n.txt').exists()
+    assert translator.get('undo_no_es_lo_ultimo').format(l='logs/a.tmp') in texto and not (p / 'n.txt').exists()
 
 
 def test_lo_que_se_hizo_despues_de_avisar_si_es_lo_ultimo(p, papelera):     # noqa: F811
