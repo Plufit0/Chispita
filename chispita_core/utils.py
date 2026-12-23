@@ -171,12 +171,15 @@ def motivo_prohibido(ruta, windows=os.name == 'nt'):
             return 'ops_d_intocable' if es_intocable(ruta) else 'io_afuera'
         if es_de_git(r[len(base):]):
             return 'io_es_git'
-    if windows:
-        for parte in os.path.relpath(ruta or '.').replace('\\', '/').split('/'):
-            if re.search(r'[<>:"|?*\x00-\x1f]', parte) or parte.split('.')[0].strip().lower() in _RESERVADOS \
-                    or parte not in ('.', '..') and parte != parte.rstrip(' .'):
-                return 'io_nombre_malo'
+    if windows and any(nombre_imposible(parte, True) for parte in os.path.relpath(ruta or '.').replace('\\', '/').split('/')):
+        return 'io_nombre_malo'
     return None
+
+
+def nombre_imposible(nombre, windows=os.name == 'nt'):
+    """Si Windows no acepta ese nombre, o lo guardaría con otro."""
+    return windows and bool(re.search(r'[<>:"|?*\x00-\x1f]', nombre) or nombre.split('.')[0].strip().lower() in _RESERVADOS
+                            or nombre not in ('.', '..') and nombre != nombre.rstrip(' .'))
 
 
 def borrar_carpeta(ruta):
@@ -203,6 +206,19 @@ def limpiar_nombre(ruta):
         else:
             break
     return ruta
+
+
+def separar_patrones(texto):
+    """También los escribe una IA como ["*.jpg", "*.pdf"], *.{jpg,pdf} o *.jpg|*.pdf."""
+    v = (texto or '').strip()
+    if re.fullmatch(r'\[[^\[\]]*\]', v) and re.search(r'[*,"\'./]', v):
+        v = v[1:-1]
+    while True:
+        m = re.search(r'([^,;|{}]*)\{([^{}]*)\}([^,;|{}]*)', v)
+        if not m:
+            break
+        v = v[:m.start()] + ','.join(m.group(1) + x.strip() + m.group(3) for x in m.group(2).split(',')) + v[m.end():]
+    return [p for p in (limpiar_nombre(p) for p in re.split('[,;|]', v)) if p]
 
 
 def unescape_special_sequences(text):

@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import shutil
+import unicodedata
 
 from chispita_core.parser import sin_cercas
 from chispita_core.utils import borrar_carpeta, correr, es_intocable, es_raiz_personal
@@ -63,6 +64,12 @@ MAX_BYTES_EDITAR = 100 * 1024 * 1024
 def leer_crudo(ruta):
     """El texto tal cual está en el disco, con sus saltos de línea."""
     return leer_con_codificacion(ruta)[0]
+
+
+def texto_pegado(datos):
+    """Un supertexto que vino en un archivo o por la entrada. PowerShell los guarda en UTF-16; los saltos quedan en \\n."""
+    codificacion = 'utf-16' if datos[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8-sig'
+    return datos.decode(codificacion).replace('\r\n', '\n')
 
 
 def leer_con_codificacion(ruta):
@@ -145,12 +152,18 @@ class _Perdida:
     def mucho(self):
         return self.falta > self.tenia * 0.4 and self.tiene < self.tenia * 0.6
 
+    def hay_menos(self):
+        """Si quedaron menos renglones de código, sin contar los comentarios."""
+        antes, ahora = (sum(1 for l in map(str.strip, t.split('\n')) if l and not _COMENTARIO.match(l)) for t in (self.viejo, self.nuevo))
+        return ahora < antes
+
     def alguna_definicion(self):
         return any(not re.search(r'\b' + n + r'\b', self.nuevo) for n in set(_DEFINE.findall(self.viejo)))
 
 
 def _que_tan_omision(renglon, antes, ruta):
-    """0: no lo parece. 1: comentario común que termina en puntos. 2: nombra "otras funciones". 3: está en lugar de algo."""
+    """0: no lo parece. 1: comentario común que termina en puntos. 2: nombra "otras funciones". 2.5: dice que ahí va lo de
+    antes, sin puntos. 3: está en lugar de algo."""
     comentario = _COMENTARIO.match(renglon)
     de_python = ruta.lower().endswith(('.py', '.pyi'))
     texto_comun = ruta.lower().endswith(('.md', '.txt', '.rst', '.markdown'))
@@ -161,8 +174,10 @@ def _que_tan_omision(renglon, antes, ruta):
     if parte is not None:
         bajo, empieza, termina = parte.lower(), _PUNTOS_ANTES.match(parte), _PUNTOS_DESPUES.search(parte)
         nombra = _NOMBRA_LO_VIEJO.search(bajo)
-        if _SOLO_PUNTOS.match(parte) or empieza and (termina or nombra) or termina and nombra or _EN_SU_LUGAR.search(bajo):
+        if _SOLO_PUNTOS.match(parte) or empieza and (termina or nombra):
             return 3
+        if termina and nombra or _EN_SU_LUGAR.search(bajo):       # sin puntos puede ser un comentario común: "# Mantener la configuración actual"
+            return 2.5
         return 2 if nombra else 1 if empieza or termina else 0
     if _SOLO_PUNTOS.match(renglon):
         # En Python "..." es un cuerpo vacío si está abajo de un "def ...:"
@@ -201,7 +216,19 @@ def _renglon_resumido(nuevo, viejo, ruta='', archivo=None):
         perdida = perdida or _Perdida(nuevo, viejo)
         if renglon in perdida.estaban or renglon in archivo or not perdida.falta:
             continue
-        if cuanto == 3 or perdida.mucho() or cuanto == 2 and perdida.alguna_definicion():
+        if cuanto == 3 or perdida.mucho() or cuanto >= 2 and perdida.alguna_definicion() or cuanto == 2.5 and perdida.hay_menos():
+            return renglon
+    return None
+
+
+def _omision_en_uno_nuevo(contenido, ruta):
+    """En un archivo que no estaba, solo "# ... resto del código igual ...": ahí no hay nada con qué comparar."""
+    if ruta.lower().endswith(('.md', '.txt', '.rst', '.markdown')):
+        return None
+    for renglon in map(str.strip, contenido.split('\n')):
+        comentario = 8 < len(renglon) < 200 and ('...' in renglon or '…' in renglon) and _COMENTARIO.match(renglon)
+        dicho = comentario and renglon[comentario.end():].lower()
+        if dicho and (_DICE_TODO.search(dicho) or _PUNTOS_ANTES.match(dicho) and (_DICE_RESTO.search(dicho) or _NOMBRA_LO_VIEJO.search(dicho))):
             return renglon
     return None
 
@@ -218,8 +245,12 @@ def calcular_creacion(contenido, ruta, anterior=None):
     principio y el renglón vacío del final; se frena si lo que llegó no es el archivo entero.
     """
     if anterior is None:
+        resumido = _omision_en_uno_nuevo(contenido, ruta)
+        if resumido:
+            raise NoSePuede(_t('io_vino_resumido_nuevo', renglon=resumido))
+        contenido = contenido.replace('\r\n', '\n')
         if ruta.lower().endswith(('.bat', '.cmd')):         # con saltos de Linux, Windows los ejecuta mal
-            contenido = contenido.replace('\r\n', '\n').replace('\n', '\r\n')
+            contenido = contenido.replace('\n', '\r\n')
         return contenido
     if anterior.strip('\ufeff\r\n\t ') and not contenido.strip():
         raise NoSePuede(_t('io_vino_vacio'))
@@ -440,6 +471,11 @@ def reemplazar_texto(crudo, viejo, nuevo, ruta=''):
             fin = crudo.find('\n', m.end())
             raise NoSePuede(_t('io_corta_palabra', n=crudo.count('\n', 0, m.start()) + 1,
                                real=crudo[renglon:fin if fin >= 0 else len(crudo)].strip()[:200]))
+        if re.fullmatch(r'[ \t\ufeff]*(?:#+|//+|--|;+|<!--|/\*+)[ \t]*', crudo[renglon:m.start()]) and not _COMENTARIO.match(viejo.strip()):
+            # "puerto = 80" está solo adentro de "# puerto = 80": cambiar un comentario no hace lo que se pidió
+            fin = crudo.find('\n', m.end())
+            raise NoSePuede(_t('io_en_comentario', n=crudo.count('\n', 0, m.start()) + 1,
+                               real=crudo[renglon:fin if fin >= 0 else len(crudo)].strip()[:200]))
         margen, nuevas = crudo[renglon:m.start()].lstrip('\ufeff'), [l for l in nuevo.split('\n') if l.strip()]
         if margen and not margen.strip() and '\n' not in viejo.strip('\n') and len(nuevas) > 1:
             # El renglón viejo vino sin toda su sangría: los nuevos, a partir del segundo, quedarían corridos
@@ -449,6 +485,11 @@ def reemplazar_texto(crudo, viejo, nuevo, ruta=''):
                 raise NoSePuede(_t('io_sangria_distinta', desde=n, hasta=n, real=margen + m.group().strip('\r\n')))
             primero, *resto = nuevo.split('\n')
             nuevo = '\n'.join([primero] + [margen + l if l.strip() else l for l in resto])
+        if not nuevo and not crudo[renglon:m.start()].strip(' \t\ufeff') and crudo[m.end() - 1] != '\n':
+            # Se borran renglones enteros: si no, quedaría uno vacío en su lugar
+            salto = re.compile(r'\r?\n').match(crudo, m.end())
+            if salto:
+                return crudo[:renglon] + ('\ufeff' if crudo[renglon:m.start()].startswith('\ufeff') else '') + crudo[salto.end():]
         if '\r\n' in m.group() or ('\n' not in m.group() and '\r\n' in crudo):
             nuevo = nuevo.replace('\n', '\r\n')
         return crudo[:m.start()] + nuevo + crudo[m.end():]
@@ -672,8 +713,8 @@ def _git(cwd, *args, **kw):
 
 # Lo que no se guarda solo en una versión: una vez adentro de git, borrarlo no lo saca, y si el proyecto se publica se ve
 _SECRETO = re.compile(
-    r'^(?:\.env(?!\.(?:example|sample|template|dist|ejemplo)$)(?:\..+)?|.+\.(?:env|pem|key|p12|pfx|jks|keystore|kdbx|ppk)|id_(?:rsa|dsa|ecdsa|ed25519)'
-    r'|credentials(?:\.json)?|credenciales\.json|client_secret.*\.json|service[-_]?account.*\.json|secrets?\.(?:json|ya?ml|toml|ini|txt)'
+    r'^(?:\.env(?!\.(?:example|sample|template|dist|ejemplo)$)(?:[. _-].*)?|\.envrc|.+\.(?:env~?|pem|key|p8|p12|pfx|jks|keystore|kdbx|ppk)|id_(?:rsa|dsa|ecdsa|ed25519)'
+    r'|(?:credentials?|credencial(?:es)?|claves?|contrase[nñ]as?|passwords?|tokens?|creds|secretos?|api[-_]?keys?|cookies)(?:\.(?:json|txt|csv|ya?ml|ini|toml|xlsx?|docx?))?|.*firebase-adminsdk.*\.json|client_secret.*\.json|service[-_]?account.*\.json|secrets?\.(?:json|ya?ml|toml|ini|txt)'
     r'|\.netrc|\.pypirc|\.git-credentials|\.htpasswd)$', re.IGNORECASE)
 MAX_BYTES_GIT = 50 * 1024 * 1024
 _NO_EN_UN_REPO_NUEVO = ('node_modules/', 'venv/', '.venv/', '__pycache__/', '.godot/')
@@ -688,24 +729,50 @@ def _a_medias(cwd):
                for n in ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'))
 
 
+def _con_clave(ruta):
+    with open(ruta, 'rb') as f:
+        return re.search(rb'_(?:authToken|auth|password)\s*=\s*[^\s$]', f.read(100000)) is not None
+
+
+def _sin_entrar(cwd, tocados, dichos):
+    """De lo que se acaba de cambiar, lo que no quedó en ninguna versión: git lo ignora, o es de otro repositorio de adentro."""
+    en_git = {os.path.normcase(r) for r in _git(cwd, 'ls-files', '-z').stdout.decode('utf-8', 'surrogateescape').split('\0') if r}
+    raiz, afuera = os.path.realpath(cwd or '.'), []
+    for ruta in dict.fromkeys(tocados):
+        completa = os.path.join(os.path.realpath(os.path.dirname(os.path.abspath(ruta))), os.path.basename(os.path.abspath(ruta)))
+        try:
+            rel = os.path.relpath(completa, raiz).replace('\\', '/')
+        except ValueError:              # otro disco
+            rel = '..'
+        if rel in dichos or not os.path.lexists(completa):
+            continue
+        clave = os.path.normcase(rel)
+        if rel.startswith('..') or clave not in en_git and not (
+                os.path.isdir(completa) and any(r.startswith(clave + os.path.normcase('/')) for r in en_git)):
+            afuera.append(ruta if rel.startswith('..') else rel)
+    return afuera
+
+
 def _no_guardar(cwd):
     """Los archivos nuevos que no van a la versión: con claves, o enormes. Los que ya estaban en git siguen como estaban."""
     res = _git(cwd, 'ls-files', '-o', '--exclude-standard', '-z')
     afuera = []
     for ruta in filter(None, res.stdout.decode('utf-8', 'surrogateescape').split('\0')):
         try:
-            if _SECRETO.match(os.path.basename(ruta)) or os.path.getsize(os.path.join(cwd or '.', ruta)) > MAX_BYTES_GIT:
+            nombre = unicodedata.normalize('NFC', os.path.basename(ruta))       # en Mac la ñ viene partida en dos
+            if _SECRETO.match(nombre) or '.ssh' in ruta.split('/')[:-1] or nombre == '.npmrc' and _con_clave(os.path.join(cwd or '.', ruta)) or os.path.getsize(os.path.join(cwd or '.', ruta)) > MAX_BYTES_GIT:
                 afuera.append(ruta)
         except OSError:
             pass
     return afuera
 
 
-def run_git_commit(mensaje, silencioso=False, cwd=None):
+def run_git_commit(mensaje, silencioso=False, cwd=None, tocados=()):
     """
     Guarda una versión de 'cwd' (si no, de la carpeta actual). Devuelve {'estado', 'detalle', 'dicho'}: 'ok', 'nada' (ya estaba
     guardado) o 'error'. Lo que hizo y lo que dejó afuera se cuenta siempre; 'silencioso' es para el guardado
-    automático, donde un problema con git no es un error de lo que se pidió.
+    automático, donde un problema con git no es un error de lo que se pidió. 'tocados' es lo que se acaba de cambiar: si
+    algo de eso no entró en la versión, se dice.
     """
     if not mensaje:
         mensaje = _t('cli_commit_default')
@@ -750,6 +817,11 @@ def run_git_commit(mensaje, silencioso=False, cwd=None):
     except Exception as e:
         return mal(_error_de_git(e), 'io_git_fail_init')
 
+    def faltan():
+        sueltos = _sin_entrar(cwd, tocados, set(afuera)) if tocados else []
+        if sueltos:
+            decir(_t('io_git_sin_entrar', l=', '.join(sueltos[:8]) + (' …' if len(sueltos) > 8 else '')))
+
     try:
         env = dict(os.environ, PYTHONIOENCODING='utf-8')
         # Con git recién instalado falta decirle quién sos, y no guardaba nada
@@ -766,10 +838,12 @@ def run_git_commit(mensaje, silencioso=False, cwd=None):
                     ultimo.stdout.decode('utf-8', 'replace').strip() == mensaje.strip()):
                 if not silencioso:
                     decir(_t('io_git_nothing'))
+                faltan()
                 return {'estado': 'nada', 'detalle': '', 'dicho': dicho}
             mas = ['--allow-empty']
         _git(cwd, *quien, 'commit', *mas, '-m', mensaje, check=True, env=env)
         decir(f"{_t('io_git_commit_ok')} {mensaje.splitlines()[0]}")
+        faltan()
         return {'estado': 'ok', 'detalle': mensaje, 'dicho': dicho}
     except Exception as e:
         return mal(_error_de_git(e))
@@ -778,7 +852,7 @@ def run_git_commit(mensaje, silencioso=False, cwd=None):
 def _error_de_git(e):
     """git dice algunas cosas por la salida de errores y otras ("no hay nada para guardar") por la común."""
     if isinstance(e, subprocess.CalledProcessError):
-        return ((e.stderr or b'') + (e.stdout or b'')).decode('utf-8', errors='replace').strip()
+        return ((e.stderr or b'') + (e.stdout or b'')).decode('utf-8', errors='replace').strip() or _t('io_git_sin_motivo')
     return str(e)
 
 

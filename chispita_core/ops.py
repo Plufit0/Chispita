@@ -24,10 +24,12 @@ import csv
 import io
 import time
 import fnmatch
+from collections import Counter
 import hashlib
 from datetime import datetime
 from chispita_core.i18n import translator
-from chispita_core.utils import es_de_git, es_intocable, limpiar_nombre, pide_simulacro
+from chispita_core.parser import MODIFICADORES_CONOCIDOS
+from chispita_core.utils import es_de_git, es_intocable, limpiar_nombre, nombre_imposible, pide_simulacro, separar_patrones
 
 
 def _t(clave, **kw):
@@ -107,9 +109,24 @@ def _relativa(ruta, raiz):
     return ruta[len(raiz) + 1:] if ruta.startswith(raiz + '/') else ruta
 
 
+def carpeta_personal(ruta):
+    """'~/Fotos' es una carpeta de la persona, no una que se llama '~'. Lo que solo entiende una terminal frena."""
+    ruta = ruta or ''
+    if re.match(r'%\w+%|\$(?:\w|\{|env:)', ruta) and not os.path.lexists(ruta):
+        raise ValueError(_t('ops_ruta_variable', ruta=ruta))
+    return os.path.expanduser(ruta) if re.match(r'~(?:[/\\]|$)', ruta) else ruta
+
+
 def _resolver(ruta, base):
     """Ruta absoluta; si es relativa y hay 'base:', se toma desde esa base."""
-    return os.path.abspath(os.path.join(base, ruta) if base else ruta)
+    ruta = carpeta_personal(ruta)
+    return os.path.abspath(os.path.join(carpeta_personal(base), ruta) if base else ruta)
+
+
+def _como_quedaria(config):
+    """Sobre qué se ensaya: lo que dejarían los pasos anteriores de la respuesta o, suelto, la carpeta como está."""
+    from chispita_core.simulacro import Simulacro
+    return config.get('_simulado') or Simulacro()
 
 
 def _bool_mod(mods, clave, default=False):
@@ -123,10 +140,7 @@ def _bool_mod(mods, clave, default=False):
 
 def _lista_mod(mods, clave):
     """'*.tmp, node_modules' -> ['*.tmp', 'node_modules']."""
-    v = (mods.get(clave) or '').strip()
-    if v.startswith('[') and v.endswith(']') and ',' in v:
-        v = v[1:-1]
-    return [p for p in (limpiar_nombre(p) for p in re.split('[,;]', v)) if p]
+    return separar_patrones(mods.get(clave))
 
 
 # ==========================================================================
@@ -181,6 +195,10 @@ _VALORES = {
 }
 
 
+# "- dry_run: true", "**only:** *.tmp", "dry run = true": quiso ser un modificador
+_DISFRAZADO = re.compile(r'[\W_]*([A-Za-z][A-Za-z_ -]*?)[\s"\'`*_]*[:=]')
+
+
 def _valores(tipo, clave):
     if clave == 'by':
         return ('hash', 'name') if tipo == 'EXPORT_DUPLICATES' else ('mtime', 'atime', 'ctime')
@@ -209,6 +227,9 @@ def revisar_pedido(tipo, ruta, mods, lineas=()):
     for clave, convertir in (('min_size', parse_size), ('max_size', parse_size), ('older_than', parse_age), ('newer_than', parse_age)):
         _medida(mods, clave, convertir)
     for linea in lineas:
+        disfrazado = tipo != 'GIT_COMMIT' and '->' not in linea and not os.path.lexists(linea) and _DISFRAZADO.match(linea)
+        if disfrazado and re.sub(r'[\s-]+', '_', disfrazado.group(1).strip().lower()) in MODIFICADORES_CONOCIDOS:
+            raise ValueError(_t('ops_mod_disfrazado', linea=linea, que=re.sub(r'[\s-]+', '_', disfrazado.group(1).strip().lower())))
         m = re.match(r'([A-Za-z_][\w-]+)\s*:(\s|$)', linea)
         if m and '->' not in linea and not os.path.lexists(linea) and tipo != 'GIT_COMMIT':
             raise ValueError(_t('ops_mod_desconocido', que=m.group(1)))
@@ -247,20 +268,41 @@ def _coincide_alguno(rel, patrones):
     return False
 
 
-def _sin_efecto(base, mods):
-    """El primer 'exclude' con espacios o con una ruta entera que no deja nada afuera, o None: seguramente son varios sin
-    la coma en el medio, y pasarlo por alto se llevaría lo que había que cuidar."""
-    dudosos = [p for p in _lista_mod(mods, 'exclude') if re.search(r'\s', p) or os.path.isabs(p) or re.match('[A-Za-z]:', p)]
+def _sin_efecto(base, mods, sim=None):
+    """
+    El primer 'exclude' que no deja nada afuera y seguro quería: varios sin la coma en el medio, una ruta entera, o algo
+    que escrito bien sí nombraría un archivo de los que hay ('.pdf', 'jpg', 'Descargas/importante'). Pasarlo por alto se
+    llevaría lo que había que cuidar. None si están todos bien.
+    """
+    dudosos = _lista_mod(mods, 'exclude')
     if not dudosos:
         return None
-    for root, dirs, files in os.walk(base):
+    raros = [p for p in dudosos if re.search(r'\s', p) or os.path.isabs(p) or re.match('[A-Za-z]:', p)]
+    parecidos = {p: _parecidos(p) for p in dudosos}
+    for root, dirs, files in sim.recorrer(base) if sim else os.walk(base):
         rel = os.path.relpath(root, base).replace('\\', '/')
         for n in dirs + files:
             completa = n if rel == '.' else f'{rel}/{n}'
             dudosos = [p for p in dudosos if not _coincide_alguno(completa, [p])]
-        if not dudosos:
-            return None
-    return dudosos[0]
+            if not dudosos:
+                return None
+            baja = completa.lower()
+            raros += [p for p in dudosos if p not in raros and _coincide_alguno(baja, parecidos[p])]
+    return next((p for p in raros if p in dudosos), None)
+
+
+def _parecidos(patron):
+    """Lo que pudo querer decir ese patrón, en minúsculas."""
+    limpio = patron.replace('\\', '/').strip('!()[]"\'` ').lower()
+    if not limpio:
+        return []
+    otros = [limpio]
+    if '/' in limpio:                                   # escrita desde el proyecto y no desde la carpeta recorrida
+        partes = [x for x in limpio.split('/') if x not in ('.', '..', '~')]
+        otros += ['/'.join(partes[i:]) for i in range(1, len(partes)) if partes[i:] != ['*']]
+    elif '*' not in limpio:
+        otros += ['*' + limpio if limpio.startswith('.') else '*.' + limpio, limpio + '.*']
+    return [p for p in otros if p.strip('*/')]
 
 
 def _timestamp(stat, campo):
@@ -271,11 +313,12 @@ def _timestamp(stat, campo):
     return stat.st_mtime
 
 
-def iter_files(base, mods):
+def iter_files(base, mods, sim=None):
     """
     Genera (ruta_completa, os.stat_result) para cada archivo bajo 'base'
-    que pasa todos los filtros indicados en 'mods'.
+    que pasa todos los filtros indicados en 'mods'. Con 'sim', sobre la carpeta como quedaría.
     """
+    mirar, es_enlace = (sim.stat, sim.es_enlace) if sim else (os.stat, os.path.islink)
     exclude = _lista_mod(mods, 'exclude')
     only = _lista_mod(mods, 'only')
     include_hidden = _bool_mod(mods, 'include_hidden', False)
@@ -291,7 +334,7 @@ def iter_files(base, mods):
     base = os.path.abspath(base)
     base_depth = base.rstrip(os.sep).count(os.sep)
 
-    for root, dirs, files in os.walk(base, topdown=True, followlinks=follow):
+    for root, dirs, files in sim.recorrer(base, follow) if sim else os.walk(base, topdown=True, followlinks=follow):
         prefijo = root[len(base):].replace(os.sep, '/').strip('/')
         prefijo += '/' if prefijo else ''
         # Profundidad
@@ -308,7 +351,7 @@ def iter_files(base, mods):
                 continue
             if exclude and _coincide_alguno(prefijo + d, exclude):
                 continue
-            if not follow and os.path.islink(os.path.join(root, d)):
+            if not follow and es_enlace(os.path.join(root, d)):
                 continue
             podados.append(d)
         dirs[:] = podados
@@ -322,7 +365,7 @@ def iter_files(base, mods):
                 continue
             ruta = os.path.join(root, nombre)
             try:
-                st = os.stat(ruta)
+                st = mirar(ruta)
             except (OSError, ValueError):
                 continue
             if min_size is not None and st.st_size < min_size:
@@ -715,6 +758,7 @@ def batch_move(ruta_destino, lineas, mods, config):
     esa carpeta: con muchas líneas ahorra casi la mitad de los tokens.
     """
     base = mods.get('base') and limpiar_nombre(mods['base'])
+    sim = _como_quedaria(config) if _es_dry_run(mods, config) else None
     pares = []
     lineas = [re.sub(r'\s*(?:→|⟶|➜|=>|-->)\s*', ' -> ', l) for l in lineas]
     if ruta_destino:
@@ -734,7 +778,9 @@ def batch_move(ruta_destino, lineas, mods, config):
                 raise ValueError(f"{l}: {_t('ops_d_destino_raro')}")
             # Destino terminado en '/': es una carpeta, se conserva el nombre.
             es_carpeta = d.endswith(('/', '\\'))
-            if not es_carpeta and os.path.splitext(o)[1] and not os.path.splitext(d)[1] and not os.path.isdir(o):
+            extension = os.path.splitext(d)[1]      # "Fotos v1.0" es una carpeta, no un .0
+            if not es_carpeta and os.path.splitext(o)[1] and (not extension or extension[1:].isdigit() and (
+                    extension != os.path.splitext(o)[1])) and not (sim.es_carpeta if sim else os.path.isdir)(o):
                 raise ValueError(f"{l}: {_t('ops_d_falta_barra')}")
             d = _resolver(d, base)
             pares.append((o, os.path.join(d, os.path.basename(o)) if es_carpeta else d))
@@ -748,9 +794,8 @@ def batch_move(ruta_destino, lineas, mods, config):
     results = []
     lineas_out = [_t('ops_move_title', dry=dry_tag, n=len(pares))]
     exitos = 0
-    simulado = dict(config.get('_simulado') or {}) if dry else None
     for origen, dest in pares:
-        estado, detalle = _mover_uno(origen, dest, simulado, config.get('_respaldo'))
+        estado, detalle = _mover_uno(origen, dest, sim, config.get('_respaldo'))
         if estado == 'ok':
             exitos += 1
         results.append({'cmd': 'BATCH_MOVE', 'source': origen.replace('\\', '/'),
@@ -767,13 +812,9 @@ def batch_move(ruta_destino, lineas, mods, config):
             'affected': exitos, 'blocked': False}
 
 
-def _mover_uno(origen, dest, simulado, respaldo=None):
-    """
-    Nunca pisa. En el simulacro, 'simulado' anota {ruta: existe} para que dos
-    archivos al mismo destino se informen igual que al mover de verdad.
-    """
-    def existe(ruta):
-        return (simulado or {}).get(os.path.normcase(ruta), os.path.lexists(ruta))
+def _mover_uno(origen, dest, sim, respaldo=None):
+    """Nunca pisa. Con 'sim' no se mueve: queda anotado ahí, y lo que sigue cuenta con eso."""
+    existe = sim.existe if sim else os.path.lexists
 
     if not existe(origen):
         return 'error', _t('ops_d_src_missing')
@@ -785,9 +826,14 @@ def _mover_uno(origen, dest, simulado, respaldo=None):
     solo_mayusculas = origen != dest and os.path.normcase(origen) == os.path.normcase(dest)
     if existe(dest) and not solo_mayusculas:
         return 'skip', _t('ops_d_dest_exists')
-    if simulado is not None:
-        simulado[os.path.normcase(origen)] = False
-        simulado[os.path.normcase(dest)] = True
+    if os.path.normcase(dest).startswith(os.path.normcase(origen) + os.sep):
+        return 'error', _t('ops_d_adentro_de_si')
+    if nombre_imposible(os.path.basename(dest)):
+        return 'error', _t('io_nombre_malo')
+    if sim:
+        if sim.en_el_medio(dest):
+            return 'error', _t('io_archivo_en_el_medio')
+        sim.mover(origen, dest)
         return 'ok', _t('ops_d_sim')
     try:
         from chispita_core.deshacer import llevar
@@ -810,36 +856,49 @@ def _error(e):
 # ==========================================================================
 #  BATCH_RENAME
 # ==========================================================================
+# Las que se agregan atrás del nombre completo: sacarlas es lo que se quiere
+_DE_MAS = ('.bak', '.old', '.orig', '.tmp', '.disabled', '.off', '.part', '.crdownload')
+
+
 def batch_rename(ruta_base, mods, config):
-    ruta = os.path.abspath(ruta_base) if ruta_base else os.path.abspath('.')
-    patron = mods.get('pattern')
-    template = mods.get('template')
+    ruta = _resolver(ruta_base or '.', None)
+    sim = _como_quedaria(config) if _es_dry_run(mods, config) else None
+    patron, template = limpiar_nombre(mods.get('pattern') or ''), limpiar_nombre(mods.get('template') or '')
     if not patron or not template:
         raise ValueError(_t('ops_rename_need'))
-    if not os.path.isdir(ruta):
+    if not (sim.es_carpeta if sim else os.path.isdir)(ruta):
         raise ValueError(_t('ops_err_no_exist', cmd='BATCH_RENAME', ruta=ruta))
-    malo = _sin_efecto(ruta, mods)
+    malo = _sin_efecto(ruta, mods, sim)
     if malo:
         raise ValueError(_t('ops_exclude_sin_efecto', valor=malo))
     try:
         rex = re.compile(patron)
     except re.error as e:
         raise ValueError(_t('ops_rename_badpat', e=e))
-    if [n for n in re.findall(r'\{(\d+)\}', template) if not 0 < int(n) <= rex.groups] or re.search(r'[/\\]', template):
+    if [n for n in re.findall(r'\{(\d+)\}', template) if not 0 < int(n) <= rex.groups] or (
+            re.search(r'[/\\{}<>:"|?*]|[$%]\d|\s(?:#|//)', re.sub(r'\{\d+\}', '', template))):
         raise ValueError(_t('ops_rename_badtemplate', t=template, n=rex.groups))
 
     candidatos = []
-    for archivo, _st in iter_files(ruta, {k: v for k, v in mods.items()
-                                          if k not in ('pattern', 'template')}):
+    for archivo, _st in iter_files(ruta, {k: v for k, v in mods.items() if k not in ('pattern', 'template')}, sim):
         nombre = os.path.basename(archivo)
         m = rex.fullmatch(nombre)
         if not m:
-            if rex.match(nombre):       # lo que el pattern no nombra se perdería: ".jpg", por ejemplo
+            parte = rex.match(nombre)
+            if parte and not re.search(r'\.[A-Za-z]\w*$', parte.group()):  # ("a.jpg.import" es otro archivo, que no se nombró)
+                # lo que el pattern no nombra se perdería: ".jpg", por ejemplo
                 raise ValueError(_t('ops_rename_parcial', nombre=nombre))
             continue
         nuevo = re.sub(r'\{(\d+)\}', lambda g: m.group(int(g.group(1))) or '', template)
+        extension = os.path.splitext(nombre)[1]
+        if extension and not os.path.splitext(nuevo)[1] and extension.lower() not in _DE_MAS:
+            raise ValueError(_t('ops_rename_sin_extension', nombre=nombre, nuevo=nuevo))
         if nuevo != nombre:             # el que ya se llama así no se toca
             candidatos.append((archivo, os.path.join(os.path.dirname(archivo), nuevo)))
+
+    repetidos = [a for a, cuantos in Counter(os.path.normcase(d) for _, d in candidatos).items() if cuantos > 1]
+    if repetidos and not re.search(r'\{\d+\}', template):
+        raise ValueError(_t('ops_rename_todos_igual', t=template))
 
     permitido, msg = _chequear_tope(len(candidatos), mods, config)
     if not permitido:
@@ -850,9 +909,8 @@ def batch_rename(ruta_base, mods, config):
     results = []
     lineas_out = [_t('ops_rename_title', dry=dry_tag, n=len(candidatos))]
     exitos = 0
-    simulado = dict(config.get('_simulado') or {}) if dry else None
     for origen, dest in candidatos:
-        estado, detalle = _mover_uno(origen, dest, simulado, config.get('_respaldo'))
+        estado, detalle = _mover_uno(origen, dest, sim, config.get('_respaldo'))
         if estado == 'ok':
             exitos += 1
         results.append({'cmd': 'BATCH_RENAME', 'source': origen.replace('\\', '/'),
@@ -883,15 +941,16 @@ def trash(ruta, lineas, mods, config):
     objetivos = []
     tiene_filtros = any(k in mods for k in FILTROS)
     base = mods.get('base') and limpiar_nombre(mods['base'])
+    sim = _como_quedaria(config) if _es_dry_run(mods, config) else None
     if ruta:
         ruta_abs = _resolver(ruta, base)
-        if tiene_filtros and os.path.lexists(ruta_abs):
+        if tiene_filtros and (sim.existe if sim else os.path.lexists)(ruta_abs):
             if es_de_git(ruta_abs):
                 raise ValueError(_t('io_es_git'))
-            malo = _sin_efecto(ruta_abs, mods)
+            malo = _sin_efecto(ruta_abs, mods, sim)
             if malo:
                 raise ValueError(_t('ops_exclude_sin_efecto', valor=malo))
-            objetivos = [a for a, _ in iter_files(ruta_abs, mods)]
+            objetivos = [a for a, _ in iter_files(ruta_abs, mods, sim)]
         else:
             objetivos = [ruta_abs]
     objetivos += [_resolver(limpiar_nombre(l), base) for l in lineas]
@@ -908,7 +967,7 @@ def trash(ruta, lineas, mods, config):
         lineas_out.append(_t('ops_no_s2t_warn'))
     exitos = 0
     for obj in objetivos:
-        estado, detalle = _trash_uno(obj, dry, config.get('_respaldo'))
+        estado, detalle = _trash_uno(obj, sim, config.get('_respaldo'))
         if estado == 'ok':
             exitos += 1
         results.append({'cmd': 'TRASH', 'path': obj.replace('\\', '/'),
@@ -927,14 +986,15 @@ def trash(ruta, lineas, mods, config):
             'affected': exitos, 'blocked': False}
 
 
-def _trash_uno(obj, dry, respaldo=None):
-    if not os.path.lexists(obj):
+def _trash_uno(obj, sim, respaldo=None):
+    if not (sim.existe if sim else os.path.lexists)(obj):
         return 'error', _t('ops_d_missing')
     if es_intocable(obj):
         return 'error', _t('ops_d_intocable')
     if es_de_git(obj):
         return 'error', _t('io_es_git')
-    if dry:
+    if sim:
+        sim.tirar(obj)
         return 'ok', _t('ops_d_sim')
     if not _HAY_SEND2TRASH:
         return 'error', _t('ops_d_no_s2t')

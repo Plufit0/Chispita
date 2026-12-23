@@ -25,6 +25,7 @@ import click
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from chispita_core import acciones, herramientas  # noqa: E402
+from chispita_core.io import texto_pegado  # noqa: E402
 
 for _canal in (sys.stdout, sys.stderr):
     if hasattr(_canal, 'reconfigure'):
@@ -154,10 +155,10 @@ def aplicar(archivo, carpeta, simular, commit):
     """Ejecuta un supertexto desde un archivo o desde la entrada estándar (-)."""
     try:
         if archivo == '-':
-            texto = sys.stdin.buffer.read().decode('utf-8-sig')
+            texto = texto_pegado(sys.stdin.buffer.read())
         else:
-            with open(archivo, encoding='utf-8-sig') as f:
-                texto = f.read()
+            with open(archivo, 'rb') as f:
+                texto = texto_pegado(f.read())
         ok, salida = acciones.aplicar(texto, carpeta, simular=simular, commit=commit)
     except OSError as e:
         ok, salida = False, f"[ERROR] {e}"

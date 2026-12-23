@@ -82,7 +82,7 @@ def test_zip_tramposo(tmp_path, nombre):
     url = _zip(tmp_path / 'malo.zip', {'ok.txt': 'x', nombre: 'x'})
     r = bajar(url, str(tmp_path / 'd' / 'bajado'))
     assert not r['ok']
-    assert os.listdir(tmp_path / 'd') == [] and not (tmp_path / 'afuera.txt').exists()
+    assert not (tmp_path / 'd').exists() and not (tmp_path / 'afuera.txt').exists()
 
 
 def test_sin_git_usa_zip(monkeypatch, tmp_path):

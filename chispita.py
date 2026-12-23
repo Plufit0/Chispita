@@ -13,13 +13,13 @@ if hasattr(sys.stdout, 'reconfigure'):
 from chispita_core.parser import COMANDOS_CONOCIDOS, parsear_supertexto
 from chispita_core.deshacer import Respaldo
 from chispita_core.io import (
-    NoEsta, NoSePuede, SinCambio, calcular_creacion, calcular_reemplazo, codificar, crear_archivo, datos_de_creacion,
-    eliminar_archivo, en_palabras, export_all, export_file, export_folder, generar_arbol, leer_con_codificacion,
-    limpiar_ruta, quedo_mucho_mas_corto, replace_block, revisar_que_se_pueda_escribir, run_git_commit
+    NoEsta, NoSePuede, SinCambio, crear_archivo, eliminar_archivo, en_palabras, export_all, export_file, export_folder,
+    generar_arbol, limpiar_ruta, texto_pegado, replace_block, run_git_commit
 )
 from chispita_core import herramientas, ops, repos
 from chispita_core.i18n import translator
-from chispita_core.utils import de_a_uno, es_intocable, motivo_prohibido, pide_simulacro
+from chispita_core.simulacro import Simulacro, tapa
+from chispita_core.utils import de_a_uno, motivo_prohibido, pide_simulacro
 
 # Comandos declarativos nuevos que devuelven contenido para copiar/guardar.
 COMANDOS_EXPORT = ('EXPORT_ALL', 'EXPORT_FOLDER', 'EXPORT_FILE', 'EXPORT_TREE',
@@ -60,193 +60,19 @@ def _se_contradicen(comandos):
     return len(pedidos) > 1
 
 
-def _tapa(carpeta, ruta):
-    """Si 'ruta' es esa carpeta o está adentro."""
-    return ruta == carpeta or ruta.startswith(carpeta + os.sep)
-
-
-class _Simulacro:
-    """
-    Hace los cambios de mentira, en memoria y en orden: así se sabe si TODA la
-    respuesta se puede aplicar antes de tocar el primer archivo. Cuenta con los pasos
-    anteriores (crear un archivo y después cambiarlo tiene que dar bien).
-    """
-    def __init__(self):
-        self.textos = {}    # ruta completa -> (texto, codificación) que tendría, o None si ya no estaría
-        self.antes = {}     # lo que hay en el disco, para reconocer dos cambios que se pisan
-        self.movidos = {}   # destino -> origen, de lo que movería un BATCH_*
-        self.no_movidos = []    # lo que había que mover y no se va a mover: borrarlo sería perderlo
-        self.editados = set()   # lo que escribe o borra una edición, para comprobar al final que quedó así
-        self.cortos = {}        # ruta -> (renglones antes, renglones ahora)
-
-    def _clave(self, ruta):
-        return os.path.normcase(os.path.abspath(limpiar_ruta(ruta)))
-
-    def _estado(self, clave):
-        """True/False si estaría o no por algún paso anterior; None si nadie la tocó."""
-        if clave in self.textos:
-            return self.textos[clave] is not None
-        carpeta = os.path.dirname(clave)
-        while carpeta != os.path.dirname(carpeta):
-            if carpeta in self.textos and self.textos[carpeta] is None:
-                return False
-            carpeta = os.path.dirname(carpeta)
-        return None
-
-    def _en_disco(self, clave):
-        """Dónde está hoy lo que después de mover estaría en 'clave'."""
-        for destino, origen in reversed(self.movidos.items()):
-            if clave == destino or clave.startswith(destino + os.sep):
-                clave = origen + clave[len(destino):]
-        return clave
-
-    def _leer(self, clave):
-        if self.textos.get(clave):
-            return self.textos[clave]
-        real = self._en_disco(clave)
-        if self._estado(clave) is False or not os.path.exists(real):
-            raise NoEsta(translator.get('io_no_existe'))
-        revisar_que_se_pueda_escribir(real)
-        leido = self.antes[clave] = leer_con_codificacion(real)
-        return leido
-
-    def crear(self, ruta, contenido):
-        if not ruta or ruta.endswith(('/', '\\')):
-            raise NoSePuede(translator.get('io_sin_ruta'))
-        clave = self._clave(ruta)
-        anterior = None
-        try:
-            anterior = self._leer(clave)
-        except NoEsta:
-            pass
-        except NoSePuede:
-            if os.path.isdir(clave):
-                raise
-        self._revisar_camino(clave)
-        datos_de_creacion(ruta, contenido, anterior)
-        final = calcular_creacion(contenido, ruta, anterior and anterior[0])
-        original = anterior and anterior[0]
-        if original is None and os.path.isfile(clave):
-            try:                    # lo borra un paso anterior y se crea de nuevo: tampoco vale mandarlo por la mitad
-                original = leer_con_codificacion(clave)[0]
-                calcular_creacion(contenido, ruta, original)
-            except (OSError, NoSePuede) as e:
-                if isinstance(e, NoSePuede) and original is not None:
-                    raise
-        corto = original and quedo_mucho_mas_corto(final, original)
-        self.cortos.pop(ruta, None)
-        if corto:
-            self.cortos[ruta] = corto
-        self.textos[clave] = final, anterior[1] if anterior and _entra(final, anterior[1]) else 'utf-8'
-        self.editados.add(clave)
-
-    def _revisar_camino(self, clave):
-        """Que ninguna de las carpetas de esa ruta sea en realidad un archivo, ni al revés."""
-        if any(t is not None and r != clave and _tapa(clave, r) for r, t in self.textos.items()):
-            raise NoSePuede(translator.get('io_es_carpeta'))
-        carpeta = os.path.dirname(clave)
-        while carpeta != os.path.dirname(carpeta):
-            if self.textos.get(carpeta) or carpeta not in self.textos and os.path.isfile(self._en_disco(carpeta)):
-                raise NoSePuede(translator.get('io_archivo_en_el_medio'))
-            carpeta = os.path.dirname(carpeta)
-
-    def reemplazar(self, ruta, viejo, nuevo):
-        if not ruta:
-            raise NoSePuede(translator.get('io_sin_ruta'))
-        clave = self._clave(ruta)
-        texto, codificacion = self._leer(clave)
-        final = calcular_reemplazo(texto, viejo, nuevo, ruta, antes=self.antes.get(clave, (None,))[0])
-        codificar(final, codificacion)
-        self.textos[clave] = final, codificacion
-        self.editados.add(clave)
-
-    def eliminar(self, ruta):
-        clave = self._clave(ruta)
-        adentro = [r for r in self.textos if r.startswith(clave + os.sep)]
-        esta = self._estado(clave)
-        if not esta and not any(self.textos[r] is not None for r in adentro) and (
-                esta is False or not os.path.lexists(self._en_disco(clave))):
-            raise NoEsta(translator.get('io_no_existe'))
-        if es_intocable(clave):
-            raise NoSePuede(translator.get('ops_d_intocable'))
-        self.revisar_borrado(clave)
-        for r in adentro:
-            del self.textos[r]
-            self.editados.discard(r)
-        self.textos[clave] = None
-        self.editados.add(clave)
-
-    def revisar_borrado(self, clave):
-        """Frena si se va a llevar algo que había que salvar: lo que no se pudo mover, o lo que esta misma respuesta puso."""
-        for r in self.no_movidos:
-            if _tapa(clave, r):
-                raise NoSePuede(translator.get('cli_no_se_movio').format(ruta=os.path.basename(r)))
-        for r in [*self.movidos, *(r for r, t in self.textos.items() if t is not None)]:
-            if r != clave and _tapa(clave, r) and self._estado(r) is not False:
-                raise NoSePuede(translator.get('cli_borra_lo_nuevo').format(ruta=os.path.basename(r)))
-
-    def existencias(self):
-        return {clave: texto is not None for clave, texto in self.textos.items()}
-
-    def lote(self, resultados):
-        """Lo que dejaría un BATCH_* o un TRASH."""
-        for r in resultados:
-            de = self._clave(r.get('source') or r['path'])
-            if r.get('status') != 'ok':
-                if r.get('source'):
-                    self.no_movidos.append(de)
-                continue
-            if not r.get('dest'):
-                self.revisar_borrado(de)
-            if r.get('dest'):
-                a = self._clave(r['dest'])
-                self.movidos[a] = de
-                self.textos[a] = self.textos.pop(de, None)
-                if self.textos[a] is None:
-                    del self.textos[a]
-                elif de in self.editados:
-                    self.editados.add(a)
-            self.editados.discard(de)
-            self.textos[de] = None
-
-    def comprobar(self):
-        """Lo que no quedó en el disco como se había calculado: [ruta]. Es la última palabra antes de decir que salió bien."""
-        mal = []
-        for clave in self.editados:
-            esperado = self.textos.get(clave)
-            try:
-                if esperado is None:
-                    bien = not os.path.lexists(clave)
-                else:
-                    with open(clave, 'rb') as f:
-                        bien = f.read() == esperado[0].encode(esperado[1])
-            except OSError:
-                bien = False
-            if not bien:
-                mal.append(os.path.relpath(clave).replace('\\', '/'))
-        return sorted(mal)
-
-
-def _entra(texto, codificacion):
-    try:
-        texto.encode(codificacion)
-        return True
-    except UnicodeEncodeError:
-        return False
-
-
 def _planear(comandos, config, simular_todo):
     """
     Prueba todos los cambios sin tocar nada. Devuelve ({posición: excepción}, trabado, simulacro). Está trabado si hay
     algo que no se puede hacer o no se entiende: en ese caso no se hace ninguno, porque un proyecto cambiado a medias es
     peor que sin cambiar.
     """
-    simulacro, fallas, trabado, descarga = _Simulacro(), {}, False, False
+    simulacro, fallas, trabado, descarga = Simulacro(), {}, False, False
+    edita = any(c['comando'] in EDICIONES for c in comandos)
     config, contradiccion = {k: v for k, v in config.items() if k == 'dry_run'}, _se_contradicen(comandos)
     for n, cmd in enumerate(comandos):
         tipo, ruta, mods = cmd['comando'], cmd['ruta'], cmd.get('modificadores', {})
         aparte = pide_simulacro(mods.get('dry_run')) and not simular_todo      # este solo se muestra: no cuenta
-        guardado = (dict(simulacro.textos), dict(simulacro.movidos), set(simulacro.editados)) if aparte else None
+        foto = simulacro.foto() if aparte else None
         try:
             if cmd.get('error'):
                 raise NoSePuede(translator.get(cmd['error']))
@@ -270,14 +96,22 @@ def _planear(comandos, config, simular_todo):
                 if tipo == 'TRASH' and not ops._HAY_SEND2TRASH and not aparte and not simular_todo:
                     raise NoSePuede(translator.get('ops_d_no_s2t'))
                 res = _ejecutar_destructivo(tipo, ruta, cmd.get('lineas', []), mods,
-                                            dict(config, dry_run='true', _simulado=simulacro.existencias()))
+                                            dict(config, dry_run='true', _simulado=simulacro))
                 if not res['ok']:
                     raise NoSePuede(sin_marca(res['contenido']))
-                simulacro.lote(res['results'])
-                if aparte and tipo != 'TRASH':      # se ensaya y no se mueve: borrar después el original sería perderlo
-                    simulacro.no_movidos += [simulacro._clave(r['source']) for r in res['results'] if r.get('source')]
+                cmd['ensayo'] = res
+                quietos = [r for r in res['results'] if r.get('source') and (aparte or r['status'] != 'ok')]
+                if not descarga:        # lo que no se mueve, borrarlo después sería perderlo
+                    simulacro.no_movidos += [simulacro.clave(r['source']) for r in quietos]
+                    if edita and quietos and not aparte:
+                        # Código que cuenta con un archivo que no se movió queda roto. Sin cambios de código, van los demás
+                        raise NoSePuede(translator.get('cli_lote_incompleto').format(
+                            l='; '.join(f"{os.path.basename(r['source'])}: {r['detail']}" for r in quietos[:5])))
             elif tipo == 'DOWNLOAD_REPO':
-                repos.revisar(ruta, mods.get('dest'), mods.get('branch'), mods.get('method'))
+                destino = mods.get('dest')
+                libre = destino and simulacro.clave(os.path.expanduser(destino)) in simulacro.textos    # la borra un paso anterior
+                final = repos.revisar(ruta, destino, mods.get('branch'), mods.get('method'), libre=libre)[2]
+                simulacro.bajar(final)
                 descarga = True
             elif tipo not in ('CONFIG', 'GIT_COMMIT') and not tipo.startswith('EXPORT_'):
                 raise NoSePuede(translator.get('cli_no_es_comando'))
@@ -290,7 +124,7 @@ def _planear(comandos, config, simular_todo):
                     tipo == 'ELIMINAR' and isinstance(e, NoEsta)) and not tipo.startswith('EXPORT_'):
                 trabado = True
         if aparte:
-            simulacro.textos, simulacro.movidos, simulacro.editados = guardado
+            simulacro.volver_a(foto)
     return fallas, trabado and not simular_todo, simulacro
 
 
@@ -344,6 +178,7 @@ def _procesar(comandos, config, dry_global, auto_commit, ocupado=False):
     config = {k: v for k, v in config.items() if k == 'dry_run'}
     config['_respaldo'] = respaldo
     no_volvio = None
+    escritos = []           # lo que dejó un output_to: si algo falla después, sigue ahí
     no_movidos = []
 
     def anotar(cmd, estado, detalle=None):
@@ -413,7 +248,7 @@ def _procesar(comandos, config, dry_global, auto_commit, ocupado=False):
                 if c_type == 'TRASH' and not simular:
                     for objetivo in _ejecutar_destructivo(c_type, ruta, lineas, mods, dict(config, dry_run='true'))['results']:
                         _cuidar(objetivo['path'], no_movidos)
-                res = _ejecutar_destructivo(c_type, ruta, lineas, mods, config)
+                res = cmd['ensayo'] if simular else _ejecutar_destructivo(c_type, ruta, lineas, mods, config)
                 (ensayar if simular else print)(res['contenido'])
                 resultados_json.extend(res.get('results', []))
                 no_movidos += [r['source'] for r in res['results'] if r.get('source') and (simular or r['status'] != 'ok')]
@@ -454,6 +289,8 @@ def _procesar(comandos, config, dry_global, auto_commit, ocupado=False):
                     informar(cmd, NoSePuede(translator.get('h_vacio')))
                 elif a_archivo and trabado and not simular:
                     anotar(cmd, 'not_applied')
+                elif a_archivo and not simular:
+                    escritos.append(f'exports/{a_archivo}')
 
             elif c_type == 'GIT_COMMIT':
                 renglones = [r for r in [ruta if ruta != '.' else None, *lineas] if r]
@@ -461,7 +298,7 @@ def _procesar(comandos, config, dry_global, auto_commit, ocupado=False):
                 if simular:
                     ensayar(f"{translator.get('cli_dry_commit')} {mensaje or translator.get('cli_commit_default')}")
                     continue
-                res = run_git_commit(mensaje, silencioso=False)
+                res = run_git_commit(mensaje, silencioso=False, tocados=_tocados(hechos, resultados_json))
                 avisos += res['dicho'] if res['estado'] != 'error' else []
                 if res['estado'] == 'error':
                     anotar(cmd, 'error', res['detalle'])
@@ -485,8 +322,11 @@ def _procesar(comandos, config, dry_global, auto_commit, ocupado=False):
     for ruta, (antes, ahora) in simulacro.cortos.items() if hechos or ensayo else ():
         avisos.append(translator.get('io_ojo_corto').format(ruta=ruta, antes=antes, ahora=ahora))
         print(avisos[-1])
+    for ruta, letra in simulacro.recodificados.items() if hechos or ensayo else ():
+        avisos.append(translator.get('io_ojo_formato').format(ruta=ruta, letra=letra))
+        print(avisos[-1])
 
-    quedo_hecho = [r.get('path') or r.get('source') for r in resultados_json if r['status'] == 'ok' and not r.get('dry_run')] if trabado else []
+    quedo_hecho = [r.get('path') or r.get('source') for r in resultados_json if r['status'] == 'ok' and not r.get('dry_run')] + escritos if trabado else []
     if trabado:
         if ocupado:
             avisos.append(f"[ERROR] {translator.get('cli_ocupado')}")
@@ -502,7 +342,7 @@ def _procesar(comandos, config, dry_global, auto_commit, ocupado=False):
     con_commit = False
     if auto_commit and hechos and sin_guardar:
         resumen = "; ".join(f"{len(rutas)} {tipo}" for tipo, rutas in hechos.items())
-        res = run_git_commit(f"Chispita: {resumen}", silencioso=True)
+        res = run_git_commit(f"Chispita: {resumen}", silencioso=True, tocados=_tocados(hechos, resultados_json))
         avisos += res['dicho']
         con_commit = res['estado'] == 'ok'
     if not trabado:
@@ -524,11 +364,17 @@ def _procesar(comandos, config, dry_global, auto_commit, ocupado=False):
             'informe': _informe(resultados_json, trabado, quedo_hecho or no_volvio)}
 
 
+def _tocados(hechos, filas):
+    """Lo que esta ejecución escribió o bajó."""
+    return [limpiar_ruta(r) for t in ('CREAR', 'REPLACE_BLOCK') for r in hechos.get(t, ())] + [
+        r['path'] for r in filas if r['cmd'] == 'DOWNLOAD_REPO' and r['status'] == 'ok']
+
+
 def _cuidar(ruta, no_movidos):
     """Frena antes de borrar algo que tenía que haberse movido y sigue ahí."""
     carpeta = os.path.normcase(os.path.abspath(limpiar_ruta(ruta)))
     for r in no_movidos:
-        if _tapa(carpeta, os.path.normcase(os.path.abspath(r))):
+        if tapa(carpeta, os.path.normcase(os.path.abspath(r))):
             raise NoSePuede(translator.get('cli_no_se_movio').format(ruta=os.path.basename(r)))
 
 
@@ -552,8 +398,8 @@ def _informe(filas, trabado, algo_quedo):
 def chispita_cli(archivo_supertexto):
     """Procesa un archivo SUPER TEXTO para manipular archivos de un proyecto."""
     try:
-        with open(archivo_supertexto, 'r', encoding='utf-8-sig') as f:
-            contenido = f.read()
+        with open(archivo_supertexto, 'rb') as f:
+            contenido = texto_pegado(f.read())
         res = procesar_supertexto(contenido)
 
         # Contrato de salida JSON (opcional, global)

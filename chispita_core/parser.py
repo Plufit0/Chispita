@@ -135,7 +135,7 @@ def _nombre_de(texto):
 
 class _Orden:
     """Un encabezado del supertexto: qué pide, dónde está y si vino escrito tal cual."""
-    __slots__ = ('nombre', 'ruta', 'inicio', 'cuerpo', 'sangria', 'exacto', 'cerrado', 'marca', 'error')
+    __slots__ = ('nombre', 'ruta', 'inicio', 'cuerpo', 'sangria', 'exacto', 'cerrado', 'marca', 'pelado', 'error')
 
     def __init__(self, m, exacto, cola=None):
         self.exacto, self.inicio, self.cuerpo = exacto, m.start(), m.end() + 1
@@ -145,6 +145,7 @@ class _Orden:
         self.nombre = conocido if conocido in COMANDOS_CONOCIDOS else nombre
         antes = '' if exacto else m.group(1)
         self.sangria = re.match(r'[ \t\xa0]*', antes).group()
+        self.pelado = not antes.strip()
         # La marca de lista o de título: "1", "#", "-" o nada
         self.marca = re.sub(r'\d+', '1', re.sub(r'[ \t\xa0>*_`' + _INVISIBLES + ']', '', antes))
         if self.marca and '#' not in self.marca:
@@ -255,10 +256,29 @@ def _bloques(texto):
             i += 1
 
 
+def _afuera_del_codigo(texto, bloques):
+    """
+    Los ELIMINAR sin cierre que están afuera del bloque de código, cuando otros comandos vinieron adentro: "eso no lo hago:
+    ---ELIMINAR:viejo.py---" lo nombra y no lo pide, y no hay cómo saberlo.
+    """
+    adentro, pos, sueltos, hay = False, 0, set(), False
+    for orden, _, cerrado, _, fin in bloques:
+        for linea in texto[pos:orden.inicio].split('\n'):
+            if _CERCA.match(linea):
+                adentro = not adentro
+        pos = max(fin, orden.inicio)
+        if adentro:
+            hay = True
+        elif orden.nombre == 'ELIMINAR' and not cerrado:
+            sueltos.add(orden)
+    return sueltos if hay else set()
+
+
 def _trae_algo(orden, cuerpo):
     """Si abajo de ese encabezado sin cierre hay algo para hacer, y no la explicación de lo que hace."""
     if orden.nombre in COMANDOS_CON_CONTENIDO:
-        return orden.nombre == 'REPLACE_BLOCK' and bool(_OLD_PARECIDO.search(cuerpo))
+        # Una mención viene en una lista, en negrita o entre comillas. Solo en su renglón y con texto abajo, es el comando
+        return bool(_OLD_PARECIDO.search(cuerpo) if orden.nombre == 'REPLACE_BLOCK' else orden.pelado and cuerpo.strip())
     return bool(re.search('->|→', cuerpo) or orden.nombre not in SIN_CIERRE_ALCANZA and _datos_sueltos(cuerpo))
 
 
@@ -273,7 +293,8 @@ def _pedidos(texto):
         if orden.exacto or cerrado or _trae_algo(orden, cuerpo) or not (clave in de_verdad or clave in vistos):
             salida.append(b)
         vistos.add(clave)
-    return salida
+    sueltos = _afuera_del_codigo(texto, salida)
+    return [(o, c, cerrado, error or ('cli_eliminar_suelto' if o in sueltos else None), fin) for o, c, cerrado, error, fin in salida]
 
 
 def ordenes(texto):
@@ -313,6 +334,42 @@ def sin_cercas(texto, ruta):
     return texto
 
 
+def cercas_dudosas(texto, ruta):
+    """
+    Si las ``` no envuelven todo y nada más: hay código afuera, una frase antes o dos bloques seguidos. Sacarlas perdería
+    algo; dejarlas, quedan escritas en el archivo.
+    """
+    if '```' not in texto and '~~~' not in texto or (ruta or '').lower().endswith(_CON_CERCAS):
+        return False
+    lineas = [l for l in texto.split('\n') if l.strip()]
+    cercas = [i for i, l in enumerate(lineas) if _CERCA.match(l)]
+
+    def margen(linea):
+        return len(linea) - len(linea.lstrip())
+    if len(cercas) < 2:
+        return False
+    if cercas[0] == 0:
+        segunda = lineas[cercas[1]]
+        return cercas[-1] != len(lineas) - 1 or len(cercas) > 2 and segunda.strip() in ('```', '~~~') and margen(segunda) <= margen(lineas[0])
+    return cercas[-1] == len(lineas) - 1 and margen(lineas[-1]) <= margen(lineas[0])
+
+
+_DIFF = re.compile(r'\A\s*(?:diff --git [^\n]*\n(?:[^\n]*\n){0,4}?)?(?:--- \S[^\n]*\n\+\+\+ \S|@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@)')
+_BUSCAR_Y_CAMBIAR = re.compile(r'^<{5,}[ \t]*(?:SEARCH|ORIGINAL)\b.*^>{5,}[ \t]*(?:REPLACE|UPDATED)\b', re.MULTILINE | re.DOTALL)
+_SOLO_PUNTOS = re.compile(r'\s*(?:(?:#|//|--)[^\n]*\n\s*)*(?:\.\.\.|…)\s*')       # solo comentarios y "..."
+_EN_VEZ_DEL_ARCHIVO = re.compile(
+    r'[\[<({]+[^\n]*\b(?:contenido|content|código|codigo|code|archivo|file)\b[^\n]*[\])>}]+', re.IGNORECASE)
+
+
+def no_es_el_archivo(contenido, ruta):
+    """Si lo que trae un CREAR son instrucciones para cambiar el archivo, o "[contenido completo]", y no el archivo."""
+    if (ruta or '').lower().endswith(('.diff', '.patch')):
+        return False
+    olds, news = _OLD_PARECIDO.search(contenido), _NEW_PARECIDO.search(contenido)
+    return bool(olds and news or _DIFF.match(contenido) or _BUSCAR_Y_CAMBIAR.search(contenido) or _SOLO_PUNTOS.fullmatch(contenido) or
+                _EN_VEZ_DEL_ARCHIVO.fullmatch(contenido.strip()) and not re.search(r'[/=;:"]', contenido))
+
+
 def _arreglar_espacios(texto):
     """Al copiar de una página, la sangría puede venir con espacios que se ven igual pero rompen el código."""
     if '\xa0' not in texto:
@@ -330,9 +387,12 @@ def _cambios(cuerpo):
         for forma in (re.compile('^' + re.escape(exacta) + r'[ \t]*\r?$', re.MULTILINE), parecida):
             halladas = [(m.start(), m.end()) for m in forma.finditer(cuerpo)]
             if halladas:
-                return halladas
+                # Con una bien escrita y otra parecida, la segunda quedaría escrita adentro del archivo
+                return halladas if len(halladas) == len(parecida.findall(cuerpo)) else None
         return []
     olds, news = marcas(TAG_OLD, _OLD_PARECIDO), marcas(TAG_NEW, _NEW_PARECIDO)
+    if olds is None or news is None:
+        return None
     orden = sorted([(a, b, 'O') for a, b in olds] + [(a, b, 'N') for a, b in news])
     if not orden or ''.join(x[2] for x in orden) != 'ON' * (len(orden) // 2):
         return None
@@ -373,11 +433,15 @@ def _datos_sueltos(cuerpo):
 _MENCION = re.compile(r'(?<![\w-])(?:' + '|'.join(n.replace('_', '[ _-]') for n in sorted(COMANDOS_CONOCIDOS, key=len, reverse=True))
                       + r')(?![\w-]*\w)|' + _RAYAS + r'[ \t]*(?i:' + _NOMBRES + r')(?![^\W\d])')
 _INVENTADO = re.compile(r'^[^\w\r\n]*(?:\d+[.)][^\w\r\n]*)?---[ \t]*([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ_]{2,})[ \t]*:[^\r\n]*\S', re.MULTILINE)
+# "---NOTA: ...---" y "--- PASO: 1 ---" son títulos de la explicación
+_TITULOS = re.compile(r'(?:NOTAS?|NOTES?|PASOS?|STEPS?|IMPORTANTE|IMPORTANT|AVISO|WARNING|ATENCI[OÓ]N|OJO|RESUMEN|SUMMARY|SECCI[OÓ]N|SECTION|PARTE|PART'
+                      r'|FASE|EJEMPLO|EXAMPLE|EXPLICACI[OÓ]N|TIPS?|INFO|OPCI[OÓ]N|OPTION|CAMBIOS?|CHANGES?|RESULTADO|OBSERVACI[OÓ]N|RECOMENDACI[OÓ]N)$')
 _MARCA_SUELTA, _ETIQUETA_FIN = _etiqueta('END|FIN|OLD|NEW'), _etiqueta('END|FIN')
 _SIN_RUTA = ('BATCH_MOVE', 'TRASH', 'GIT_COMMIT')
 # Adentro del contenido: algo que quiso ser el cierre, y un renglón con pinta de comando, aunque ese comando no exista
 _CIERRE_FALLADO = re.compile('^' + _ADORNO + r'(?:<+|' + _RAYAS + r'[ \t]*)(?:END|FIN)(?:>+|[ \t]*' + _RAYAS + ')?' + _ADORNO + r'\r?$', re.MULTILINE)
-_COMO_COMANDO = re.compile('^' + _ANTES + _RAYAS + r'[ \t]*[A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ_ -]{2,}(?:[ \t]*:[^\r\n]*)?', re.MULTILINE)
+_COMO_COMANDO = re.compile('^' + _ANTES + _RAYAS + r'[ \t]*(?:(?:' + _NOMBRES + r')(?![^\W\d])|[A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ_]{2,}[ \t]*:[ \t]*[^\s:]*[./\\*])',
+                           re.MULTILINE)
 
 
 def _parece_ruta(texto):
@@ -411,7 +475,9 @@ def _sospecha(renglon, m, conocidas, adentro):
     elif rayas:
         clara = cierra and _parece_ruta(ruta)
     else:
-        clara = not letras and puntos and _parece_ruta(ruta) and not nombre.startswith('EXPORT_')
+        ruta = ruta.rstrip('.,;')           # "- REPLACE_BLOCK: main.py" también nombra al de src/main.py, que está más abajo
+        clara = not letras and puntos and _parece_ruta(ruta) and not nombre.startswith('EXPORT_') and not any(
+            n == nombre and r and ('/' + r.replace('\\', '/')).endswith('/' + ruta.replace('\\', '/').lstrip('./')) for n, r in conocidas)
     return nombre if clara else None
 
 
@@ -439,18 +505,20 @@ def _sin_entender(texto, bloques):
         if adentro:
             for m in _INVENTADO.finditer(texto, desde, hasta):
                 partes = re.search(r'---[^:]+:(.+?)---[ \t]*$', m.group())
-                if partes and re.search(r'[/\\]\S|\.\w{1,8}[ \t]*$', partes.group(1)) and _nombre_de(m.group(1)) not in COMANDOS_CONOCIDOS:
+                # "---OTRO:x---", tal cual, es la forma de un comando; con espacios puede ser un título
+                if partes and (m.group().startswith('---' + m.group(1) + ':') and not re.search(r'\s', partes.group(1))
+                               or re.search(r'[/\\]\S|\.\w{1,8}[ \t]*$', partes.group(1))) and _nombre_de(m.group(1)) not in COMANDOS_CONOCIDOS:
                     halladas.append((m.start(), m.group(1), m.group().strip(), error))
             for m in _marcas_de_cierre(texto, desde, hasta):
                 if _SIGUE_NEW.match(texto, m.start()):
                     continue            # cerraron también el OLD
                 # Vino mal el cierre, y lo que seguía quedó adentro de este archivo
-                if _COMO_COMANDO.search(texto, m.end(), hasta) or _MARCA_SUELTA.match(texto, m.start()) and texto[m.end():hasta].strip():
+                if _COMO_COMANDO.search(texto, m.end(), hasta) or m.group().strip(' \t*_`>').startswith('<<') and texto[m.end():hasta].strip():
                     halladas.append((m.start(), '?', m.group().strip(), error))
                     break
             return
         for m in _INVENTADO.finditer(texto, desde, hasta):
-            if _nombre_de(m.group(1)) not in COMANDOS_CONOCIDOS:
+            if _nombre_de(m.group(1)) not in COMANDOS_CONOCIDOS and not _TITULOS.match(m.group(1)):
                 halladas.append((m.start(), m.group(1), m.group().strip(), error))
         for m in _MARCA_SUELTA.finditer(texto, desde, hasta):
             # Un cierre de más, pegado al anterior, no molesta. Con algo en el medio, eso era un comando
@@ -514,6 +582,9 @@ def parsear_supertexto(contenido_texto):
             pares = _cambios(cuerpo)
             if not pares:
                 comandos.append({'comando': comando, 'ruta': ruta, 'error': 'cli_mal_armado'})
+            elif any('```' not in viejo and cercas_dudosas(nuevo, ruta) for viejo, nuevo in pares):
+                comandos.append({'comando': comando, 'ruta': ruta, 'error': 'cli_cercas'})
+                pares = None
             for viejo, nuevo in pares or ():
                 comandos.append({
                     'comando': comando,
@@ -526,6 +597,10 @@ def parsear_supertexto(contenido_texto):
         elif comando == 'CREAR':
             if re.match(r'\s*dry[_-]run[ \t]*:[^\n]*\n', cuerpo + '\n') and not (ruta or '').lower().endswith(_CON_CLAVES):
                 comandos.append({'comando': comando, 'ruta': ruta, 'error': 'cli_crear_simulado'})
+                continue
+            malo = 'cli_cercas' if cercas_dudosas(cuerpo, ruta) else 'cli_no_es_el_archivo' if no_es_el_archivo(cuerpo, ruta) else None
+            if malo:
+                comandos.append({'comando': comando, 'ruta': ruta, 'error': malo})
                 continue
             comandos.append({
                 'comando': comando,

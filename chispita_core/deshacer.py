@@ -134,14 +134,17 @@ class Respaldo:
     def antes_de_escribir(self, ruta, datos):
         """'datos' es lo que se va a escribir: sirve para saber después si alguien más lo cambió."""
         ruta, copia = os.path.abspath(ruta), self._lugar()
+        if os.path.islink(ruta):        # lo que se escribe es el archivo al que lleva el enlace
+            ruta = os.path.realpath(ruta)
+        huella = hashlib.md5(datos).hexdigest()
         if os.path.exists(ruta):
             shutil.copyfile(ruta, copia)
             shutil.copymode(ruta, copia)
             self.peso += os.path.getsize(copia)
-            self._paso('escrito', ruta, copia=os.path.basename(copia))
+            self._paso('escrito', ruta, copia=os.path.basename(copia), huella=huella)
         else:
-            self._paso('escrito', ruta, copia=None)
-        self.huellas[ruta] = hashlib.md5(datos).hexdigest()
+            self._paso('escrito', ruta, copia=None, huella=huella)
+        self.huellas[ruta] = huella
 
     def borrar(self, ruta):
         """Borrar es llevarlo al respaldo."""
@@ -191,7 +194,7 @@ class Respaldo:
         if self.dir is None:
             return []
         self._soltar()
-        fallas, perdidos = _revertir(self.dir, self.pasos, {})
+        fallas, perdidos = _revertir(self.dir, self.pasos, None)
         if not fallas and not any(p['que'] in AJENOS for p in self.pasos):
             _tirar(self.dir)
         return fallas + perdidos
@@ -287,13 +290,29 @@ def resumen(datos):
                 antes.setdefault(p['ruta'], False)
         elif p['que'] not in AJENOS:
             antes.setdefault(p['ruta'], p['copia'] is not None)
-    cambiados = [r for r, h in datos['huellas'].items() if h and _huella(r) not in (h, None)]
+    cambiados = [r for r, h in _como_quedo(datos).items() if h and _huella(r) not in (h, None)]
     cambiados += [p['ruta'] for p in datos['pasos'] if p['que'] == 'borrado' and not datos['huellas'].get(p['ruta'])
                   and os.path.lexists(p['ruta'])]
     return {'vuelven': [corta(r) for r, estaba in antes.items() if estaba],
             'se_van': [corta(r) for r, estaba in antes.items() if not estaba and os.path.lexists(r)],
             'cambiados': [corta(r) for r in cambiados],
             **{cual: [corta(p['ruta']) for p in datos['pasos'] if p['que'] == cual] for cual in AJENOS}}
+
+
+def _como_quedo(datos):
+    """{ruta: huella} de lo que Chispita escribió, en el lugar donde terminó: pudo moverse después."""
+    if not any('huella' in p for p in datos['pasos']):
+        return datos['huellas']             # una copia de antes, que las guardaba de otra forma
+    donde = {}
+    for p in datos['pasos']:
+        if p['que'] == 'escrito':
+            donde[p['ruta']] = p.get('huella')
+        elif p['que'] == 'borrado':
+            donde = {r: h for r, h in donde.items() if r != p['ruta'] and not r.startswith(p['ruta'] + os.sep)}
+        elif p['que'] == 'movido' and p.get('listo'):
+            donde = {p['ruta'] + r[len(p['de']):] if r == p['de'] or r.startswith(p['de'] + os.sep) else r: h
+                     for r, h in donde.items()}
+    return donde
 
 
 def _se_tocan(a, b):
@@ -304,9 +323,10 @@ def _se_tocan(a, b):
 def _revertir(carpeta, pasos, huellas):
     """
     Deshace los pasos, del último al primero. Devuelve (fallas, perdidos): con una falla se puede repetir, y sigue por
-    donde quedó; lo perdido (la copia o el archivo movido ya no están) no tiene vuelta.
+    donde quedó; lo perdido (la copia o el archivo movido ya no están) no tiene vuelta. Sin 'huellas' (None) se está
+    volviendo atrás en el momento: no hay cambios de la persona que cuidar.
     """
-    fallas, perdidos, huellas, trabadas = [], [], dict(huellas), []
+    fallas, perdidos, huellas, trabadas = [], [], None if huellas is None else dict(huellas), []
     try:
         diario = open(os.path.join(carpeta, PASOS), 'a', encoding='utf-8')
         diario.write('\n')              # por si el último renglón quedó a medio escribir
@@ -361,8 +381,9 @@ def _revertir_uno(carpeta, p, huellas):
     else:
         if copia is not None and not os.path.exists(copia):
             return ruta
-        huella = huellas.pop(ruta, None)
-        if huella and _huella(ruta) not in (huella, None):      # lo que la persona le hizo después no se pierde
+        huella = None if huellas is None else p.get('huella') or huellas.pop(ruta, None)
+        # Lo que la persona le hizo después no se pierde
+        if huella and _huella(ruta) not in (huella, None, _huella(copia) if copia is not None else None):
             _apartar(carpeta, ruta, n, copiar=copia is not None)
         if copia is not None:
             os.makedirs(os.path.dirname(ruta), exist_ok=True)

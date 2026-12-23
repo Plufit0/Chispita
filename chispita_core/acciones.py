@@ -68,13 +68,14 @@ def deshacer(carpeta='.'):
 
 def contar_deshacer(res):
     """(salió_bien, texto) de lo que devolvió deshacer(): solo es un éxito si volvió todo."""
+    ajeno = any(res['resumen'][cual] for cual in d_ajenos)
     partes = [_t('undo_falla', ruta=ruta, e=motor_io.en_palabras(e)) for ruta, e in res['fallas']]
     if res['perdidos']:
         partes.append(_t('undo_perdidos', l=', '.join(res['perdidos'])))
     if res['solo_ajeno']:
         partes.append(_t('undo_solo_ajeno'))
     elif not res['fallas']:
-        partes.append(_t('undo_listo_menos' if res['perdidos'] else 'undo_listo'))
+        partes.append(_t('undo_listo_menos' if res['perdidos'] else 'undo_listo_salvo' if ajeno else 'undo_listo'))
     if not res['fallas']:
         partes += [_t(f'undo_{cual}', l=', '.join(res['resumen'][cual])) for cual in ('vuelven', 'se_van')
                    if res['resumen'][cual] and not res['perdidos']]
@@ -83,7 +84,7 @@ def contar_deshacer(res):
         partes.append(_t('undo_sigue_lo_anterior'))
     if res['guardado']:
         partes.append(f"{_t('undo_guardado')} {res['guardado']}")
-    return not res['fallas'] and not res['perdidos'] and not res['solo_ajeno'], '\n'.join(partes)
+    return not res['fallas'] and not res['perdidos'] and not ajeno, '\n'.join(partes)
 
 
 def aplicar(texto, carpeta='.', simular=False, commit=False):
