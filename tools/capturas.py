@@ -85,23 +85,28 @@ class Fotografo:
 
     def _trucos(self):
         """El proyecto se llama C:/Proyectos/Mi juego aunque viva en una carpeta temporal."""
-        correr, real = gui.correr, self.real
+        abrir, real = gui.abrir, self.real
         # Los respaldos de "Deshacer" tampoco van a la carpeta de nadie
         os.environ['HOME'] = os.environ['USERPROFILE'] = tempfile.mkdtemp(prefix='chispita_casa_')
         ultimo = gui.deshacer.ultimo
         gui.deshacer.ultimo = lambda carpeta: ultimo(real if carpeta == PROYECTO else carpeta)
 
-        def correr_de_mentira(args, **kw):
+        def abrir_de_mentira(args, **kw):
             if kw.get('cwd') == PROYECTO:
                 kw['cwd'] = real
                 texto = open(args[-1], encoding='utf-8').read()
                 with open(args[-1], 'w', encoding='utf-8') as f:
                     f.write(texto.replace(PROYECTO, '.'))
-                res = correr(args, **kw)
-                res.stdout = res.stdout.replace(b'EXPORT_INVENTORY (.)', f'EXPORT_INVENTORY ({PROYECTO})'.encode())
+                res = abrir(args, **kw)
+                comunicar = res.communicate
+
+                def communicate():
+                    salida, errores = comunicar()
+                    return salida.replace(b'EXPORT_INVENTORY (.)', f'EXPORT_INVENTORY ({PROYECTO})'.encode()), errores
+                res.communicate = communicate
                 return res
-            return correr(args, **kw)
-        gui.correr = correr_de_mentira
+            return abrir(args, **kw)
+        gui.abrir = abrir_de_mentira
         # Un repositorio propio: que no use uno que haya más arriba
         if shutil.which('git'):
             subprocess.run(['git', 'init', '-q'], cwd=real, check=True)
@@ -113,6 +118,7 @@ class Fotografo:
     def abrir(self, idioma='es', proyecto=PROYECTO, antes=None):
         vacia = tempfile.mkdtemp(prefix='chispita_config_')
         os.chdir(vacia)
+        gui.DATOS = vacia
         if idioma:
             with open('gui_config.json', 'w') as f:
                 json.dump({'language': idioma, 'recent_projects': RECIENTES if proyecto else []}, f)
@@ -231,7 +237,7 @@ def principal(f):
     app = f.abrir()
     app.commands_text.insert('1.0', MONEDA + VELOCIDAD)
     correr, seguir = app._run_process, threading.Event()
-    app._run_process = lambda *a: (seguir.wait(20), app.msg_queue.put(('FINISH', a[1])))
+    app._run_process = lambda *a: (seguir.wait(20), app.msg_queue.put(('FINISH', (a[1], a[2], 0))))
     app.execute_commands_direct()
     f.foto('03_ejecutando')
     seguir.set()

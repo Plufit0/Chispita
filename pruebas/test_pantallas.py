@@ -24,7 +24,7 @@ OPCIONES = ['menu_copy_guide_short', 'menu_copy_guide', 'menu_connect_claude',
 def abrir(tmp_path, monkeypatch):
     """Abre la ventana con la configuración que se pida (None: primer arranque)."""
     import gui
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gui, 'DATOS', str(tmp_path))
     monkeypatch.setattr(gui, 'detectar_faltantes', lambda base: [])
     raices = []
 
@@ -237,8 +237,9 @@ def test_un_problema_de_verdad_deja_el_cierre_sin_tilde(abrir, tmp_path, comando
     _ejecutar(app, app.root, comando)
     app.root.update()
     t = app.output_text
-    donde = t.search(translator.get('cli_done').strip(), '1.0')
-    assert donde and 'nodo:bien' not in t.tag_names(donde)
+    assert not t.search(translator.get('cli_done').strip(), '1.0')
+    donde = t.search(translator.get('cli_done_falta').strip(), '1.0')
+    assert donde and 'nodo:problema' in t.tag_names(donde)
 
 
 # Avisos, preguntas y datos

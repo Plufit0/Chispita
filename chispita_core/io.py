@@ -32,6 +32,10 @@ class NoEsta(NoSePuede):
     """El archivo que había que cambiar o borrar no existe."""
 
 
+class SinCambio(NoSePuede):
+    """Lo nuevo es igual a lo viejo: no hay nada que hacer, y la IA seguramente se equivocó."""
+
+
 def _t(clave, **kw):
     from chispita_core.i18n import translator
     texto = translator.get(clave)
@@ -46,6 +50,10 @@ def en_palabras(e):
         return _t('io_en_uso')
     if isinstance(e, OSError) and e.errno == errno.ENOSPC:
         return _t('io_sin_lugar')
+    if isinstance(e, (FileExistsError, NotADirectoryError)):
+        return _t('io_archivo_en_el_medio')
+    if isinstance(e, OSError) and e.errno == errno.ENAMETOOLONG:
+        return _t('io_nombre_largo')
     return str(e)
 
 
@@ -97,22 +105,108 @@ _DICE_TODO = re.compile(
     r"|\b" + _CODIGO + r"\b.*\b(?:sin cambios|unchanged|remains? the same|(?:queda|sigue)n? igual)\b")
 
 
-def _renglon_resumido(nuevo, viejo):
-    """La IA a veces manda '# ... el resto queda igual ...' en vez del código: guardarlo así borraría lo demás."""
+# Estos otros pueden ser un comentario de verdad ("# cargando..."): hay que comparar además con lo que tenía el archivo.
+_SOLO_PUNTOS = re.compile(r"[\[({<]*[ \t]*(?:\.{3,}|…)[ \t]*[\])}>]*[ \t]*(?:\*/\}?|-->)?$")
+_PUNTOS_ANTES = re.compile(r"[\[({<]*[ \t]*(?:\.{3,}|…)")
+_PUNTOS_DESPUES = re.compile(r"(?:\.{3,}|…)[ \t]*[\])}>]*[ \t]*(?:\*/\}?|-->)?$")
+_COSAS = (r"(?:código|codigo|code|archivo|file|contenido|content|lógica|logica|logic|imports?|script|html|css"
+          r"|(?:funci[oó]n|secci[oó]n|configuraci[oó]n)(?:es)?|functions?|sections?|config|m[eé]todos?|methods?|clases?|class(?:es)?"
+          r"|estilos?|styles?|variables?|rutas?|routes?|elementos?|elements?|parte|part|líneas?|lineas?|lines?|cosas|stuff|things)")
+_NOMBRA_LO_VIEJO = re.compile(
+    r"\b" + _COSAS + r"\b.{0,30}\b(?:existentes?|anterior(?:es)?|original(?:es)?|previos?|previas?|de antes|de siempre|que ya (?:ten[ií]as?|estaba[ns]?|hab[ií]a|existe[n]?)"
+    r"|actual(?:es)?|existing|above|before|as is|as before|igual(?:es)?|omitid[oa]s?|omitted|same|unchanged|sin cambios|sin modificar)\b"
+    r"|\b(?:otr[oa]s|dem[aá]s|rest(?:o|ante|antes)?|existing|previous|original|other|remaining|mism[oa]s?|same|your|tus?|omitted|omitid[oa]s?|current)\b.{0,20}\b" + _COSAS + r"\b"
+    r"|\b(?:aqu[ií]|ac[aá]|here)\b.{0,12}\b(?:va[n]?|goes?|sigue[n]?|contin[uú]a|est[aá]|el|la|los|las|tu|your)\b.{0,20}\b" + _COSAS + r"\b"
+    r"|\b(?:se )?(?:omite|mantiene|mantener|conserva|conservar|keep|unchanged|omitted|sin cambios|(?:queda|sigue)n? igual|el resto igual|todo lo dem[aá]s|everything else)\b")
+# "Aquí va el código existente": eso no describe nada, está en el lugar de algo
+_EN_SU_LUGAR = re.compile(
+    r"\b(?:aqu[ií]|ac[aá]|here|va[n]?|goes?|insert\w*|pegar?|pon[eé]r?|mant[eé]n\w*|mantiene|conserv\w+|keep|dej[aá]r?|leave|sigue[n]?)\b.*\b" + _COSAS
+    + r"\b.{0,30}\b(?:existentes?|anterior(?:es)?|original(?:es)?|actual(?:es)?|existing|previous|que ya \w+|de antes|igual(?:es)?)\W*$"
+    r"|\b(?:existing|previous|original|your|tu|tus|same|mism[oa]s?|resto|rest)\b.{0,20}\b" + _COSAS + r"\b.*\b(?:here|aqu[ií]|ac[aá]|goes?|va[n]?|above|below)\b"
+    r"|^\W*(?:sin cambios|no changes?|unchanged|omitted|omitid[oa]s?|(?:queda |sigue )?igual(?: que (?:antes|arriba))?|(?:the )?same(?: as (?:before|above))?"
+    r"|todo lo dem[aá]s(?: \w+)?|everything else(?: \w+)*|(?:el )?resto(?: igual)?|(?:the )?rest|lo mismo(?: de antes| que antes)?)\W*$")
+_AL_FINAL_DEL_RENGLON = re.compile(r"(?<=[\s;{(])(?:#|//|/\*)[ \t]*(?=\S)")
+_CUERPO_VACIO = re.compile(r"[{(\[][ \t]*(?:/\*|//)?[ \t]*(?:\.\.\.|…)[^\w]*[})\]][;,]?$")
+_DEFINE = re.compile(r'\b(?:def|class|function|func|fn|sub|interface|struct|enum|signal|const)[ \t]+([A-Za-z_]\w*)')
+
+
+class _Perdida:
+    """Qué falta de lo que había. Se calcula una sola vez, y solo si aparece un renglón dudoso."""
+
+    def __init__(self, nuevo, viejo):
+        from collections import Counter
+        antes, ahora = (Counter(l for l in map(str.strip, t.split('\n')) if l) for t in (viejo, nuevo))
+        self.estaban, self.nuevo, self.viejo = antes, nuevo, viejo
+        self.tenia, self.tiene, self.falta = sum(antes.values()), sum(ahora.values()), sum((antes - ahora).values())
+
+    def mucho(self):
+        return self.falta > self.tenia * 0.4 and self.tiene < self.tenia * 0.6
+
+    def alguna_definicion(self):
+        return any(not re.search(r'\b' + n + r'\b', self.nuevo) for n in set(_DEFINE.findall(self.viejo)))
+
+
+def _que_tan_omision(renglon, antes, ruta):
+    """0: no lo parece. 1: comentario común que termina en puntos. 2: nombra "otras funciones". 3: está en lugar de algo."""
+    comentario = _COMENTARIO.match(renglon)
+    de_python = ruta.lower().endswith(('.py', '.pyi'))
+    texto_comun = ruta.lower().endswith(('.md', '.txt', '.rst', '.markdown'))
+    parte = renglon[comentario.end():] if comentario else None
+    if not comentario:                      # un comentario después del código: "pass  # ... igual que antes"
+        for m in _AL_FINAL_DEL_RENGLON.finditer(renglon):
+            parte = renglon[m.end():]
+    if parte is not None:
+        bajo, empieza, termina = parte.lower(), _PUNTOS_ANTES.match(parte), _PUNTOS_DESPUES.search(parte)
+        nombra = _NOMBRA_LO_VIEJO.search(bajo)
+        if _SOLO_PUNTOS.match(parte) or empieza and (termina or nombra) or termina and nombra or _EN_SU_LUGAR.search(bajo):
+            return 3
+        return 2 if nombra else 1 if empieza or termina else 0
+    if _SOLO_PUNTOS.match(renglon):
+        # En Python "..." es un cuerpo vacío si está abajo de un "def ...:"
+        return 0 if texto_comun or de_python and antes.endswith(':') else 3
+    if _CUERPO_VACIO.search(renglon):
+        return 0 if texto_comun or de_python else 3
+    return 3 if _PUNTOS_ANTES.match(renglon) and _PUNTOS_DESPUES.search(renglon) and _NOMBRA_LO_VIEJO.search(renglon.lower()) else 0
+
+
+def _renglon_resumido(nuevo, viejo, ruta='', archivo=None):
+    """
+    La IA a veces manda '# ... el resto queda igual ...' en vez del código: guardarlo así borraría lo demás. Lo que solo
+    puede ser una omisión se frena siempre; lo dudoso ("# cargando..."), si además falta algo de lo que había.
+    'archivo' es el texto entero cuando 'viejo' es solo el tramo que se cambia.
+    """
+    archivo = viejo if archivo is None else archivo
+    perdida, anterior = None, ''
     for renglon in nuevo.split('\n'):
-        if len(renglon) > 300:
-            continue
         renglon = renglon.strip()
-        if not 8 < len(renglon) < 100:
+        antes, anterior = anterior, renglon or anterior
+        if not 2 < len(renglon) < 200:
             continue
         comentario = _COMENTARIO.match(renglon)
-        dicho = renglon[comentario.end():] if comentario else renglon
-        puntos = _PUNTOS.match(dicho) or (comentario and _PUNTOS.search(dicho))
-        if not comentario and not puntos:
+        con_puntos = '...' in renglon or '…' in renglon
+        if not comentario and not con_puntos and '#' not in renglon and '//' not in renglon and '/*' not in renglon:
             continue
-        if (_DICE_RESTO if puntos else _DICE_TODO).search(dicho.lower()) and renglon not in viejo:
+        dicho = renglon[comentario.end():] if comentario else renglon
+        puntos = con_puntos and (_PUNTOS.match(dicho) or (comentario and _PUNTOS.search(dicho)))
+        if 8 < len(renglon) and (comentario or puntos) and (_DICE_RESTO if puntos else _DICE_TODO).search(dicho.lower()):
+            if renglon not in archivo:
+                return renglon
+            continue
+        cuanto = _que_tan_omision(renglon, antes, ruta)
+        if not cuanto:
+            continue
+        perdida = perdida or _Perdida(nuevo, viejo)
+        if renglon in perdida.estaban or renglon in archivo or not perdida.falta:
+            continue
+        if cuanto == 3 or perdida.mucho() or cuanto == 2 and perdida.alguna_definicion():
             return renglon
     return None
+
+
+def quedo_mucho_mas_corto(nuevo, viejo):
+    """(antes, ahora) si el archivo perdió más de la mitad de sus renglones: puede estar bien, pero conviene decirlo."""
+    p = _Perdida(nuevo, viejo)
+    return (p.tenia, p.tiene) if p.tenia >= 20 and p.mucho() else None
 
 
 def calcular_creacion(contenido, ruta, anterior=None):
@@ -126,7 +220,7 @@ def calcular_creacion(contenido, ruta, anterior=None):
         return contenido
     if anterior.strip('\ufeff\r\n\t ') and not contenido.strip():
         raise NoSePuede(_t('io_vino_vacio'))
-    resumido = _renglon_resumido(contenido, anterior)
+    resumido = _renglon_resumido(contenido, anterior, ruta)
     if resumido:
         raise NoSePuede(_t('io_vino_resumido', renglon=resumido))
     nuevo = contenido.replace('\r\n', '\n')
@@ -251,6 +345,26 @@ def _pasar_sangria(pares, nuevas):
     return lambda s: por[0] * (len(s) // paso_de * paso_por)
 
 
+def _de_un_renglon_a_varios(par, nuevas):
+    """
+    Un solo renglón sin su sangría no alcanza para saber si la de los demás está bien o le falta lo mismo. Si todos los
+    nuevos vienen a la par del viejo, van a la par en el archivo; si no, None.
+    """
+    mandada, real = par
+    return (lambda s: real) if {_sangria(l) for l in nuevas} == {mandada} else None
+
+
+def _corta(crudo, m):
+    """Si lo hallado empieza o termina en el medio de un número o una palabra: "port = 80" adentro de "port = 8080"."""
+    a, b, hallado = crudo[max(0, m.start() - 2):m.start()], crudo[m.end():m.end() + 2], m.group()
+    letra = lambda c: c.isalnum() or c == '_'
+    return bool(
+        a and (letra(a[-1]) and letra(hallado[0]) or len(a) == 2 and a[-1] in '.-' and letra(a[0]) and letra(hallado[0])
+               and (a[-1] == '-' or a[0].isdigit() and hallado[0].isdigit()))
+        or b and (letra(b[0]) and letra(hallado[-1]) or len(b) == 2 and b[0] in '.-' and letra(b[1]) and letra(hallado[-1])
+                  and (b[0] == '-' or b[1].isdigit() and hallado[-1].isdigit())))
+
+
 def _casi_igual(crudo, viejo, nuevo):
     """
     El reemplazo cuando lo único distinto es cómo quedó el texto al pasar por un chat: comillas tipográficas, espacios
@@ -281,7 +395,9 @@ def _casi_igual(crudo, viejo, nuevo):
     pares = [(_sangria(d), _sangria(r)) for d, r in zip(de, reales) if d.strip()]
     con_algo = [l for l in a if l.strip()]
     pasar = _pasar_sangria(pares, [_sangria(l) for l in con_algo])
-    if pasar is None or (len(pares) == 1 and pares[0][0] != pares[0][1] and len(con_algo) > 1):
+    if len(pares) == 1 and pares[0][0] != pares[0][1] and len(con_algo) > 1:
+        pasar = _de_un_renglon_a_varios(pares[0], con_algo)
+    if pasar is None:
         raise NoSePuede(_t('io_sangria_distinta', desde=i + 1, hasta=i + len(de), real='\n'.join(reales).replace('\r', '')))
     if not any(c in '“”„‘’' for c in '\n'.join(reales)):       # el archivo usa comillas comunes: lo nuevo también
         if any(c in '“”„‘’' for c in viejo):
@@ -316,6 +432,20 @@ def reemplazar_texto(crudo, viejo, nuevo, ruta=''):
         halladas = enteras
     if halladas:
         m = halladas[0]
+        renglon = crudo.rfind('\n', 0, m.start()) + 1
+        if _corta(crudo, m):
+            fin = crudo.find('\n', m.end())
+            raise NoSePuede(_t('io_corta_palabra', n=crudo.count('\n', 0, m.start()) + 1,
+                               real=crudo[renglon:fin if fin >= 0 else len(crudo)].strip()[:200]))
+        margen, nuevas = crudo[renglon:m.start()].lstrip('\ufeff'), [l for l in nuevo.split('\n') if l.strip()]
+        if margen and not margen.strip() and '\n' not in viejo.strip('\n') and len(nuevas) > 1:
+            # El renglón viejo vino sin toda su sangría: los nuevos, a partir del segundo, quedarían corridos
+            pasar = _de_un_renglon_a_varios((_sangria(viejo), margen + _sangria(viejo)), nuevas)
+            if pasar is None:
+                n = crudo.count('\n', 0, m.start()) + 1
+                raise NoSePuede(_t('io_sangria_distinta', desde=n, hasta=n, real=margen + m.group().strip('\r\n')))
+            primero, *resto = nuevo.split('\n')
+            nuevo = '\n'.join([primero] + [margen + l if l.strip() else l for l in resto])
         if '\r\n' in m.group() or ('\n' not in m.group() and '\r\n' in crudo):
             nuevo = nuevo.replace('\n', '\r\n')
         return crudo[:m.start()] + nuevo + crudo[m.end():]
@@ -330,9 +460,11 @@ def calcular_reemplazo(crudo, viejo, nuevo, ruta='', antes=None):
     Lo mismo que reemplazar_texto, pero cuando no se puede explica por qué. 'antes' es el
     archivo sin los cambios anteriores de esta misma respuesta.
     """
-    resumido = _renglon_resumido(nuevo, crudo)
-    if resumido and resumido not in viejo:
+    resumido = _renglon_resumido(nuevo, viejo, ruta, archivo=crudo)
+    if resumido:
         raise NoSePuede(_t('io_vino_resumido', renglon=resumido))
+    if nuevo.replace('\r\n', '\n') == viejo.replace('\r\n', '\n') and viejo.strip():
+        raise SinCambio(_t('io_igual'))
     final = reemplazar_texto(crudo, viejo, nuevo, ruta)
     if final is not None:
         return final
@@ -392,38 +524,43 @@ def fragmento_parecido(contenido, buscado, max_lineas=20):
 
 
 def leer_archivo_seguro(ruta):
-    """Intenta leer un archivo manejando errores de encoding."""
+    """El texto del archivo, o entre corchetes por qué no se pudo leer."""
     try:
-        with open(ruta, 'r', encoding='utf-8') as f:
-            return f.read()
-    except UnicodeDecodeError:
-        return "[OMITIDO: Archivo binario o codificación no soportada]"
+        return leer_con_codificacion(ruta)[0].lstrip('\ufeff').replace('\r\n', '\n')
+    except NoSePuede:
+        return _t('io_export_binario')
     except Exception as e:
-        return f"[ERROR LEER: {e}]"
+        return _t('io_export_ilegible', e=en_palabras(e))
+
 
 def export_file(ruta_archivo):
-    from chispita_core.i18n import translator
+    """El contenido de un archivo, o de unos renglones. Frena si no está o no es de texto: no es un resultado."""
     from chispita_core.herramientas import leer, separar_rango
     ruta_limpia = limpiar_ruta(ruta_archivo)
     if not os.path.exists(ruta_limpia):
         # "ops.py:10-40" pide solo esas líneas (los números salen de EXPORT_MAP/SEARCH)
         archivo, desde, _ = separar_rango(ruta_limpia)
-        if desde and os.path.isfile(archivo):
-            return leer([ruta_limpia])
-        return f"{translator.get('io_err_export_no_exist')} '{ruta_limpia}'"
-    
-    contenido = leer_archivo_seguro(ruta_limpia)
-    return f"--- FILE: {ruta_limpia} ---\n{contenido}"
+        if desde is not None and os.path.isfile(archivo):
+            fallas = []
+            texto = leer([ruta_limpia], fallas=fallas)
+            if fallas:
+                raise NoSePuede(fallas[0])
+            return texto
+        raise NoEsta(_t('io_no_existe'))
+    if os.path.isdir(ruta_limpia):
+        raise NoSePuede(_t('io_es_carpeta'))
+    return f"--- FILE: {ruta_limpia} ---\n" + leer_con_codificacion(ruta_limpia)[0].lstrip('\ufeff').replace('\r\n', '\n')
+
 
 def generar_arbol(ruta_base, solo_carpetas=False):
     """Genera una representación en texto del árbol de directorios estilo 'tree'."""
     ruta_limpia = limpiar_ruta(ruta_base)
     if not os.path.exists(ruta_limpia):
-        return f"[ERROR] Árbol: '{ruta_limpia}' no existe."
+        raise NoEsta(_t('io_no_existe'))
         
     IGNORAR_CARPETAS = {'.git', '.godot', '__pycache__', 'venv', 'node_modules', 'exports'}
     
-    lineas = [f"Directorio: {os.path.abspath(ruta_limpia)}"]
+    lineas = [f"{_t('io_directorio')} {os.path.abspath(ruta_limpia)}"]
     
     def construir_rama(ruta_actual, prefijo=""):
         try:
@@ -468,7 +605,7 @@ MAX_BYTES_EXPORTAR = 2 * 1024 * 1024        # más que eso no entra en ningún c
 
 
 def _contenidos(ruta, ignorar):
-    resultado = []
+    resultado, afuera = [], []
     for root, dirs, files in os.walk(ruta):
         dirs[:] = [d for d in dirs if d not in ignorar]
         for archivo in files:
@@ -486,21 +623,31 @@ def _contenidos(ruta, ignorar):
                 resultado.append(f"--- FILE: {ruta_norm} ---\n{contenido}")
                 if archivo.endswith('.env'):
                     print(f"{_t('io_ojo_env')} {ruta_norm}")
+            else:
+                afuera.append(os.path.relpath(os.path.join(root, archivo), ruta).replace('\\', '/'))
+    if afuera and resultado:
+        resultado.append(_t('io_export_afuera', n=len(afuera), l=', '.join(afuera[:12]) + (' …' if len(afuera) > 12 else '')))
     return "\n\n".join(resultado)
 
 
 def export_folder(ruta_carpeta):
-    ruta_limpia = limpiar_ruta(ruta_carpeta)
-    if not os.path.exists(ruta_limpia):
-        return f"{_t('io_err_export_no_exist')} '{ruta_limpia}'"
-    return _contenidos(ruta_limpia, IGNORAR_AL_EXPORTAR) or f"{_t('io_warn_empty_folder')} {ruta_limpia}"
+    return _carpeta_entera(ruta_carpeta, IGNORAR_AL_EXPORTAR)
 
 
 def export_all(ruta_base="."):
-    ruta_limpia = limpiar_ruta(ruta_base)
-    if not os.path.exists(ruta_limpia):
-        return f"{_t('io_err_export_no_exist')} '{ruta_limpia}'"
-    return _contenidos(ruta_limpia, IGNORAR_AL_EXPORTAR | {'exports'}) or _t('io_warn_proj_empty')
+    return _carpeta_entera(ruta_base, IGNORAR_AL_EXPORTAR | {'exports'})
+
+
+def _carpeta_entera(ruta, ignorar):
+    ruta = limpiar_ruta(ruta)
+    if not os.path.exists(ruta):
+        raise NoEsta(_t('io_no_existe'))
+    if not os.path.isdir(ruta):
+        raise NoSePuede(_t('io_no_es_carpeta'))
+    contenido = _contenidos(ruta, ignorar)
+    if not contenido:
+        raise NoSePuede(_t('io_carpeta_vacia'))
+    return contenido
 
 
 def _repo_de(cwd):
@@ -516,48 +663,113 @@ def _repo_de(cwd):
     return None if ignorada.returncode == 0 else raiz
 
 
-def run_git_commit(mensaje, silencioso=False, cwd=None):
-    """Ejecuta git add . y git commit -m 'mensaje' en 'cwd' (si no, en la carpeta actual)."""
-    from chispita_core.i18n import translator
-    if not mensaje: mensaje = "Auto-commit Chispita"
-    
-    if not shutil.which("git"):
-        if not silencioso: print(translator.get('io_git_no_git'))
-        return
-        
-    if not silencioso: print(translator.get('io_git_verify'))
-    try:
-        if not _repo_de(cwd):
-            if es_raiz_personal(cwd or '.'):        # un "git add" de toda la carpeta personal o de un disco no termina más
-                print(translator.get('io_git_carpeta_grande'))
-                return
-            if not silencioso: print(translator.get('io_git_init'))
-            correr(["git", "init"], cwd=cwd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            
-        correr(["git", "add", "."], cwd=cwd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    except Exception as e:
-        print(f"{translator.get('io_git_auto_fallo' if silencioso else 'io_git_fail_init')} {_error_de_git(e)}")
-        return
+def _git(cwd, *args, **kw):
+    return correr(['git', *args], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
 
-    if not silencioso: print(f"{translator.get('io_git_commit_exec')} '{mensaje}'")
+
+# Lo que no se guarda solo en una versión: una vez adentro de git, borrarlo no lo saca, y si el proyecto se publica se ve
+_SECRETO = re.compile(
+    r'^(?:\.env(?!\.(?:example|sample|template|dist|ejemplo)$)(?:\..+)?|.+\.(?:env|pem|key|p12|pfx|jks|keystore|kdbx|ppk)|id_(?:rsa|dsa|ecdsa|ed25519)'
+    r'|credentials(?:\.json)?|credenciales\.json|client_secret.*\.json|service[-_]?account.*\.json|secrets?\.(?:json|ya?ml|toml|ini|txt)'
+    r'|\.netrc|\.pypirc|\.git-credentials|\.htpasswd)$', re.IGNORECASE)
+MAX_BYTES_GIT = 50 * 1024 * 1024
+_NO_EN_UN_REPO_NUEVO = ('node_modules/', 'venv/', '.venv/', '__pycache__/', '.godot/')
+
+
+def _a_medias(cwd):
+    """Si hay una unión de ramas (o algo parecido) sin terminar. Guardar ahí la daría por resuelta, con las marcas adentro."""
+    if _git(cwd, 'ls-files', '-u').stdout.strip():
+        return True
+    carpeta = _git(cwd, 'rev-parse', '--git-dir').stdout.decode('utf-8', 'replace').strip()
+    return any(os.path.exists(os.path.join(cwd or '.', carpeta, n))
+               for n in ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'))
+
+
+def _no_guardar(cwd):
+    """Los archivos nuevos que no van a la versión: con claves, o enormes. Los que ya estaban en git siguen como estaban."""
+    res = _git(cwd, 'ls-files', '-o', '--exclude-standard', '-z')
+    afuera = []
+    for ruta in filter(None, res.stdout.decode('utf-8', 'surrogateescape').split('\0')):
+        try:
+            if _SECRETO.match(os.path.basename(ruta)) or os.path.getsize(os.path.join(cwd or '.', ruta)) > MAX_BYTES_GIT:
+                afuera.append(ruta)
+        except OSError:
+            pass
+    return afuera
+
+
+def run_git_commit(mensaje, silencioso=False, cwd=None):
+    """
+    Guarda una versión de 'cwd' (si no, de la carpeta actual). Devuelve {'estado', 'detalle', 'dicho'}: 'ok', 'nada' (ya estaba
+    guardado) o 'error'. Lo que hizo y lo que dejó afuera se cuenta siempre; 'silencioso' es para el guardado
+    automático, donde un problema con git no es un error de lo que se pidió.
+    """
+    if not mensaje:
+        mensaje = _t('cli_commit_default')
+    dicho = []
+
+    def decir(texto):
+        print(texto)
+        dicho.append(texto)
+
+    def mal(detalle, clave='io_git_fail_commit'):
+        decir(f"{_t('io_git_auto_fallo' if silencioso else clave)} {detalle}")
+        return {'estado': 'error', 'detalle': detalle, 'dicho': dicho}
+
+    if not shutil.which("git"):
+        if not silencioso:
+            decir(_t('io_git_no_git'))
+        return {'estado': 'error', 'detalle': re.sub(r'^\[\w+\] ', '', _t('io_git_no_git')), 'dicho': dicho}
+
     try:
-        env = os.environ.copy()
-        env["PYTHONIOENCODING"] = "utf-8"
+        nuevo = not _repo_de(cwd)
+        if nuevo:
+            if es_raiz_personal(cwd or '.'):        # un "git add" de toda la carpeta personal o de un disco no termina más
+                decir(_t('io_git_carpeta_grande'))
+                return {'estado': 'error', 'detalle': re.sub(r'^\[\w+\] ', '', _t('io_git_carpeta_grande')), 'dicho': dicho}
+            decir(_t('io_git_init'))
+            _git(cwd, 'init', check=True)
+            excluir = os.path.join(cwd or '.', '.git', 'info', 'exclude')
+            os.makedirs(os.path.dirname(excluir), exist_ok=True)
+            with open(excluir, 'a', encoding='utf-8') as f:
+                f.write('\n' + '\n'.join(_NO_EN_UN_REPO_NUEVO) + '\n')
+        elif _a_medias(cwd):
+            return mal(_t('io_git_a_medias'))
+
+        afuera = _no_guardar(cwd)
+        if afuera:
+            decir(_t('io_git_afuera', l=', '.join(r.encode('utf-8', 'surrogateescape').decode('utf-8', 'replace') for r in afuera[:8])
+                     + (' …' if len(afuera) > 8 else '')))
+        excluidos = [':(exclude,literal)' + r for r in afuera]
+        if sum(map(len, excluidos)) > 20000:        # no entran en un renglón de comandos de Windows
+            return mal(_t('io_git_afuera', l=f'{len(afuera)}').strip())
+        _git(cwd, 'add', '--', '.', *excluidos, check=True)
+    except Exception as e:
+        return mal(_error_de_git(e), 'io_git_fail_init')
+
+    try:
+        env = dict(os.environ, PYTHONIOENCODING='utf-8')
         # Con git recién instalado falta decirle quién sos, y no guardaba nada
         quien = []
         for dato, valor in (('name', 'Chispita'), ('email', 'chispita@localhost')):
-            puesto = correr(['git', 'config', f'user.{dato}'], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            puesto = _git(cwd, 'config', f'user.{dato}')
             if puesto.returncode or not puesto.stdout.strip():
                 quien += ['-c', f'user.{dato}={valor}']
-        
-        correr(["git", *quien, "commit", "-m", mensaje], cwd=cwd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-        if not silencioso: print(translator.get('io_git_commit_ok'))
+        # Sin cambios: el guardado automático se adelantó. Si la persona le puso un nombre, no se pierde.
+        mas = []
+        if _git(cwd, 'diff', '--cached', '--quiet').returncode == 0:
+            ultimo = _git(cwd, 'log', '-1', '--format=%B')
+            if silencioso or mensaje == _t('cli_commit_default') and ultimo.returncode == 0 or (
+                    ultimo.stdout.decode('utf-8', 'replace').strip() == mensaje.strip()):
+                if not silencioso:
+                    decir(_t('io_git_nothing'))
+                return {'estado': 'nada', 'detalle': '', 'dicho': dicho}
+            mas = ['--allow-empty']
+        _git(cwd, *quien, 'commit', *mas, '-m', mensaje, check=True, env=env)
+        decir(f"{_t('io_git_commit_ok')} {mensaje.splitlines()[0]}")
+        return {'estado': 'ok', 'detalle': mensaje, 'dicho': dicho}
     except Exception as e:
-        err = _error_de_git(e)
-        if "nothing to commit" in err or "nada para hacer commit" in err.lower() or "nothing added to commit" in err:
-            if not silencioso: print(translator.get('io_git_nothing'))
-        else:
-            print(f"{translator.get('io_git_auto_fallo' if silencioso else 'io_git_fail_commit')} {err}")
+        return mal(_error_de_git(e))
 
 
 def _error_de_git(e):
@@ -593,36 +805,59 @@ def get_git_history(cwd):
         return []
 
 def is_git_clean(cwd):
-    """Comprueba si el directorio de trabajo está limpio."""
-    try:
-        res = correr(["git", "status", "--porcelain"], cwd=cwd, stdout=subprocess.PIPE, text=True, encoding='utf-8')
-        return len(res.stdout.strip()) == 0
-    except:
-        return True
+    """Si no hay nada sin guardar. Si git no puede contestar, no se puede asegurar que esté limpio."""
+    res = _git(cwd, 'status', '--porcelain')
+    return res.returncode == 0 and not res.stdout.strip()
+
 
 def get_current_branch(cwd):
-    try:
-        res = correr(["git", "branch", "--show-current"], cwd=cwd, stdout=subprocess.PIPE, text=True, encoding='utf-8')
-        return res.stdout.strip()
-    except:
-        return ""
+    return _git(cwd, 'branch', '--show-current').stdout.decode('utf-8', 'replace').strip()
+
+
+def existe_rama(cwd, rama):
+    return _git(cwd, 'show-ref', '--verify', '--quiet', f'refs/heads/{rama}').returncode == 0
+
 
 def checkout_commit_as_branch(cwd, commit_hash, branch_name):
     """Crea una nueva rama desde un commit y cambia a ella."""
-    try:
-        correr(["git", "checkout", "-b", branch_name, commit_hash], cwd=cwd, check=True, stderr=subprocess.PIPE)
-        return True, ""
-    except subprocess.CalledProcessError as e:
-        return False, e.stderr.decode('utf-8', errors='replace') if e.stderr else "Error desconocido"
+    res = _git(cwd, 'checkout', '-b', branch_name, commit_hash)
+    return res.returncode == 0, res.stderr.decode('utf-8', errors='replace').strip()
+
 
 def checkout_main_branch(cwd):
     """Vuelve a la rama main o master."""
-    try:
-        for branch in ["main", "master"]:
-            res = correr(["git", "rev-parse", "--verify", branch], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            if res.returncode == 0:
-                correr(["git", "checkout", branch], cwd=cwd, check=True, stderr=subprocess.PIPE)
-                return True, ""
-        return False, "No se encontró rama main ni master."
-    except subprocess.CalledProcessError as e:
-        return False, e.stderr.decode('utf-8', errors='replace') if e.stderr else "Error al cambiar de rama."
+    for branch in ("main", "master"):
+        if existe_rama(cwd, branch):
+            res = _git(cwd, 'checkout', branch, '--')
+            return res.returncode == 0, res.stderr.decode('utf-8', errors='replace').strip()
+    return False, _t('git_sin_principal')
+
+
+def volver_a_la_principal(cwd):
+    """
+    Guarda lo que haya y vuelve a main o master. Devuelve {'estado', 'detalle', 'rama', 'guardado'}: 'ya' (ya se estaba ahí),
+    'ok' ('rama' es dónde quedó lo que se venía haciendo) o 'error', y ahí no se movió.
+    """
+    guardado = False
+    if not shutil.which('git'):
+        return {'estado': 'error', 'detalle': re.sub(r'^\[\w+\] ', '', _t('io_git_no_git')), 'rama': '', 'guardado': guardado}
+    if not _repo_de(cwd):
+        return {'estado': 'error', 'detalle': _t('git_history_empty'), 'rama': '', 'guardado': guardado}
+    rama = get_current_branch(cwd)
+    if rama in ('main', 'master'):
+        return {'estado': 'ya', 'detalle': '', 'rama': rama, 'guardado': guardado}
+    if not any(existe_rama(cwd, r) for r in ('main', 'master')):
+        return {'estado': 'error', 'detalle': _t('git_sin_principal'), 'rama': rama, 'guardado': guardado}
+    if not is_git_clean(cwd):
+        res = run_git_commit(_t('git_antes_de_volver'), silencioso=True, cwd=cwd)
+        if res['estado'] == 'error':
+            return {'estado': 'error', 'detalle': _t('git_no_guarde'), 'rama': rama, 'guardado': guardado}
+        guardado = True
+    if not rama:
+        # Parado en una versión suelta: al irse, lo guardado ahí no figuraría en ningún lado
+        from datetime import datetime
+        rama = datetime.now().strftime('guardado-%Y%m%d-%H%M%S')
+        if _git(cwd, 'branch', rama).returncode:
+            return {'estado': 'error', 'detalle': _t('git_no_guarde'), 'rama': '', 'guardado': guardado}
+    bien, detalle = checkout_main_branch(cwd)
+    return {'estado': 'ok' if bien else 'error', 'detalle': detalle, 'rama': rama, 'guardado': guardado}

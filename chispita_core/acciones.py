@@ -10,7 +10,9 @@ import os
 from contextlib import redirect_stdout
 
 from chispita_core import herramientas, io as motor_io, ops, repos
+from chispita_core.deshacer import AJENOS as d_ajenos
 from chispita_core.i18n import translator
+from chispita_core.utils import de_a_uno
 
 MAX_CARACTERES = 60000   # ~17.000 tokens; Claude Code corta las respuestas MCP en 25.000
 
@@ -55,14 +57,33 @@ def bajar_repo(url, destino=None, rama=None, metodo='auto', historial=False):
 def deshacer(carpeta='.'):
     """Vuelve atrás lo último que se aplicó en 'carpeta'. Devuelve (salió_bien, texto)."""
     from chispita_core import deshacer as d
-    res = d.deshacer(carpeta)
+    with de_a_uno() as me_toca:
+        if not me_toca:
+            return False, _t('undo_ocupado')
+        res = d.deshacer(carpeta)
     if res is None:
         return False, _t('undo_nada').split('\n')[0]
-    partes = [_t('undo_falla', ruta=ruta, e=motor_io.en_palabras(e)) for ruta, e in res['fallas']] or [_t('undo_listo')]
-    partes += [_t(f'undo_{cual}', l=', '.join(res['resumen'][cual])) for cual in ('vuelven', 'se_van') if res['resumen'][cual]]
+    return contar_deshacer(res)
+
+
+def contar_deshacer(res):
+    """(salió_bien, texto) de lo que devolvió deshacer(): solo es un éxito si volvió todo."""
+    partes = [_t('undo_falla', ruta=ruta, e=motor_io.en_palabras(e)) for ruta, e in res['fallas']]
+    if res['perdidos']:
+        partes.append(_t('undo_perdidos', l=', '.join(res['perdidos'])))
+    if res['solo_ajeno']:
+        partes.append(_t('undo_solo_ajeno'))
+    elif not res['fallas']:
+        partes.append(_t('undo_listo_menos' if res['perdidos'] else 'undo_listo'))
+    if not res['fallas']:
+        partes += [_t(f'undo_{cual}', l=', '.join(res['resumen'][cual])) for cual in ('vuelven', 'se_van')
+                   if res['resumen'][cual] and not res['perdidos']]
+    partes += [_t(f'undo_{cual}', l=', '.join(res['resumen'][cual])) for cual in d_ajenos if res['resumen'][cual]]
+    if res['solo_ajeno'] and res['quedan']:
+        partes.append(_t('undo_sigue_lo_anterior'))
     if res['guardado']:
         partes.append(f"{_t('undo_guardado')} {res['guardado']}")
-    return not res['fallas'], '\n'.join(partes)
+    return not res['fallas'] and not res['perdidos'] and not res['solo_ajeno'], '\n'.join(partes)
 
 
 def aplicar(texto, carpeta='.', simular=False, commit=False):
@@ -87,20 +108,23 @@ def aplicar(texto, carpeta='.', simular=False, commit=False):
     def simulado(r):    # en un lote, ops informa 'ok' por archivo y lo marca aparte
         return r.get('status') == 'dry_run' or (r.get('dry_run') and r.get('status') == 'ok')
     mal = sum(1 for r in filas if r.get('status') in ('error', 'skip'))
-    sin_hacer = sum(1 for r in filas if r.get('status') == 'not_applied')
+    sin_hacer = [r for r in filas if r.get('status') == 'not_applied']
     sim = sum(1 for r in filas if simulado(r))
-    ok = len(filas) - mal - sim - sin_hacer
+    ok = len(filas) - mal - sim - len(sin_hacer)
     partes = []
     if filas:
         partes.append(_t('a_resumen', ok=ok, mal=mal, sim=sim))
     if res['trabado']:
-        partes.append(_t('cli_nada_a_medias'))
+        partes.append(f"{_t('cli_quedo_hecho')} {', '.join(res['quedo_hecho'])}" if res['quedo_hecho'] else _t('cli_nada_a_medias'))
+    partes += res['avisos']
     for r in filas:
         if r.get('status') in ('error', 'skip'):
             destino = r.get('path') or r.get('source') or ''
-            partes.append(f"{r['cmd']} {destino}: {r.get('detail') or r.get('error') or r['status']}")
+            partes.append(f"{r['cmd']} {destino}: {r.get('error') or r.get('detail') or r['status']}")
     for r in [r for r in filas if simulado(r)][:100]:
         partes.append(f"{r['source']} -> {r['dest']}" if r.get('dest') else f"{r['cmd']} {r.get('path') or ''}")
+    if sin_hacer:
+        partes.append(_t('a_sin_hacer', l=', '.join(f"{r['cmd']} {r.get('path') or ''}".strip() for r in sin_hacer[:30])))
     partes += [e['contenido'] for e in res['exports']]
-    return mal == 0, '\n'.join(p for p in partes if p) or _t('a_nada')
+    return res['bien'], '\n'.join(p for p in partes if p) or _t('a_nada')
 

@@ -106,7 +106,10 @@ def buscar(patron, ruta, sin_mayusculas, literal, contexto, por_archivo, total, 
 @click.option('-n', 'numeros', is_flag=True, help='Con números de línea')
 def leer(archivos, numeros):
     """Lee uno o varios archivos; con rango: archivo:10-40."""
-    _seguro(herramientas.leer, list(archivos), numeros=numeros)
+    fallas = []
+    _seguro(herramientas.leer, list(archivos), numeros=numeros, fallas=fallas)
+    if fallas:                  # lo que sí se pudo leer se muestra igual, pero no salió todo bien
+        sys.exit(1)
 
 
 def _comando_pc(nombre, ayuda):

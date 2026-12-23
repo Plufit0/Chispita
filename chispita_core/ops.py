@@ -25,10 +25,9 @@ import io
 import time
 import fnmatch
 import hashlib
-import shutil
 from datetime import datetime
 from chispita_core.i18n import translator
-from chispita_core.utils import es_de_git, es_intocable, pide_simulacro
+from chispita_core.utils import es_de_git, es_intocable, limpiar_nombre, pide_simulacro
 
 
 def _t(clave, **kw):
@@ -124,10 +123,10 @@ def _bool_mod(mods, clave, default=False):
 
 def _lista_mod(mods, clave):
     """'*.tmp, node_modules' -> ['*.tmp', 'node_modules']."""
-    v = mods.get(clave)
-    if not v:
-        return []
-    return [p.strip() for p in v.split(',') if p.strip()]
+    v = (mods.get(clave) or '').strip()
+    if v.startswith('[') and v.endswith(']') and ',' in v:
+        v = v[1:-1]
+    return [p for p in (limpiar_nombre(p) for p in re.split('[,;]', v)) if p]
 
 
 # ==========================================================================
@@ -149,22 +148,119 @@ def _numero(mods, clave, defecto=None):
     return _medida(mods, clave, lambda v: int(v) if re.fullmatch(r'\s*\d+\s*', str(v)) else None)
 
 
-def revisar_pedido(mods, lineas=()):
+FILTROS = {'only', 'exclude', 'depth', 'min_size', 'max_size', 'older_than', 'newer_than'}
+_COMO_FILTRAR = {'by', 'include_hidden', 'follow_junctions'}
+_FRENOS = {'dry_run', 'max_affected', 'confirm'}
+_LISTADO = FILTROS | _COMO_FILTRAR | {'format', 'sort', 'top', 'output_to', 'dry_run'}
+
+# Qué modificadores usa cada comando. Uno de más se frena: "ELIMINAR:logs" con "only: *.tmp" no borra solo los .tmp.
+USA = {
+    'CONFIG': {'dry_run', 'format', 'max_affected', 'confirm'},
+    'ELIMINAR': {'dry_run', 'confirm'},
+    'BATCH_MOVE': _FRENOS | {'base'},
+    'BATCH_RENAME': _FRENOS | FILTROS | _COMO_FILTRAR | {'pattern', 'template'},
+    'TRASH': _FRENOS | FILTROS | _COMO_FILTRAR | {'base'},
+    'DOWNLOAD_REPO': {'dest', 'branch', 'method', 'dry_run'},
+    'GIT_COMMIT': {'dry_run'},
+    'EXPORT_ALL': {'dry_run'}, 'EXPORT_FOLDER': {'dry_run'}, 'EXPORT_FILE': {'dry_run'}, 'EXPORT_OVERVIEW': {'dry_run'},
+    'EXPORT_TREE': {'depth', 'only', 'exclude', 'format', 'dry_run'},
+    'EXPORT_TREE_FOLDERS': {'depth', 'only', 'exclude', 'format', 'dry_run'},
+    'EXPORT_MAP': {'only', 'exclude', 'max_per_file', 'dry_run'},
+    'EXPORT_SEARCH': {'pattern', 'only', 'exclude', 'context', 'ignore_case', 'max_per_file', 'dry_run'},
+    'EXPORT_INVENTORY': _LISTADO | {'group_by', 'hash_algo', 'hash_sample'},
+    'EXPORT_SIZES': _LISTADO,
+    'EXPORT_DUPLICATES': _LISTADO | {'hash_algo', 'hash_sample'},
+}
+CON_RENGLONES = ('BATCH_MOVE', 'TRASH', 'GIT_COMMIT', 'EXPORT_FILE')
+_SI_O_NO = ('true', '1', 'yes', 'si', 'sí', 'on', 'false', '0', 'no', 'off')
+_VALORES = {
+    'format': ('text', 'csv', 'json', 'compact'), 'group_by': ('extension',), 'method': ('auto', 'git', 'zip'),
+    'hash_algo': ('md5', 'sha1', 'sha256', 'sha512'), 'include_hidden': _SI_O_NO, 'follow_junctions': _SI_O_NO,
+    'confirm': _SI_O_NO, 'hash_sample': _SI_O_NO, 'ignore_case': _SI_O_NO,
+    'sort': tuple(c + o for c in ('size', 'mtime', 'atime', 'ctime', 'date', 'name') for o in ('', ' asc', ' desc')),
+}
+
+
+def _valores(tipo, clave):
+    if clave == 'by':
+        return ('hash', 'name') if tipo == 'EXPORT_DUPLICATES' else ('mtime', 'atime', 'ctime')
+    if clave == 'format' and tipo.startswith('EXPORT_TREE'):
+        return 'text', 'compact', 'classic'
+    return _VALORES.get(clave)
+
+
+def revisar_pedido(tipo, ruta, mods, lineas=()):
     """
-    Antes de mover o borrar: frena si hay un modificador que no existe o que vino
-    vacío ('older_then: 6m', 'only:'). Pasarlo por alto haría más de lo pedido.
+    Antes de hacer nada: frena si hay un modificador que no existe, que ese comando no usa o que vino vacío o mal
+    ('older_then: 6m', 'only:'), o un renglón que no se sabe qué es. Pasarlo por alto haría más de lo pedido.
     """
-    for clave in ('only', 'exclude', 'depth'):
-        if clave in mods and not mods[clave].strip():
-            raise ValueError(_t('ops_filtro_malo', que=clave, valor=''))
+    for clave, valor in mods.items():
+        # Los que leen ya contestan en texto corto: pedirlo no molesta
+        if clave not in USA[tipo] and not (clave == 'format' and tipo.startswith('EXPORT_') and valor.lower() in ('text', 'compact')):
+            raise ValueError(_t('ops_mod_no_va', que=clave, cmd=tipo))
+        permitidos = _valores(tipo, clave)
+        if clave not in ('dry_run', 'top', 'group_by', 'format', 'sort') and not valor.strip() or permitidos and valor and (
+                ' '.join(valor.lower().split()) not in permitidos):
+            raise ValueError(_t('ops_filtro_malo', que=clave, valor=valor))
+        if clave in ('only', 'exclude') and re.search(r'\s(#|//|\()', valor):
+            raise ValueError(_t('ops_filtro_malo', que=clave, valor=valor))
+    for clave in ('depth', 'top', 'context', 'max_per_file', 'max_affected'):
+        _numero(mods, clave)
+    for clave, convertir in (('min_size', parse_size), ('max_size', parse_size), ('older_than', parse_age), ('newer_than', parse_age)):
+        _medida(mods, clave, convertir)
     for linea in lineas:
         m = re.match(r'([A-Za-z_][\w-]+)\s*:(\s|$)', linea)
-        if m and '->' not in linea and not os.path.lexists(linea):
+        if m and '->' not in linea and not os.path.lexists(linea) and tipo != 'GIT_COMMIT':
             raise ValueError(_t('ops_mod_desconocido', que=m.group(1)))
+        if tipo not in CON_RENGLONES:
+            raise ValueError(_t('ops_renglon_no_va', cmd=tipo, linea=linea))
+    if tipo == 'TRASH':
+        con_filtro = [k for k in mods if k in FILTROS | _COMO_FILTRAR]
+        if lineas and (con_filtro or ruta):         # "TRASH:src" y abajo "viejo.py": ¿todo src, o solo ese?
+            raise ValueError(_t('ops_renglon_no_va', cmd=f'TRASH:{ruta}', linea=lineas[0]) if ruta else
+                             _t('ops_filtro_sin_carpeta', que=con_filtro[0]))
+        if con_filtro and (not ruta or not FILTROS & set(con_filtro) or os.path.isfile(_resolver(ruta, mods.get('base')))):
+            raise ValueError(_t('ops_filtro_sin_carpeta', que=con_filtro[0]))
+        if not ruta and not lineas:
+            raise ValueError(_t('ops_falta_que', cmd=tipo))
+    if tipo == 'BATCH_MOVE' and not lineas:
+        raise ValueError(_t('ops_falta_que', cmd=tipo))
 
 
-def _coincide_alguno(nombre, patrones):
-    return any(fnmatch.fnmatch(nombre, p) or nombre == p for p in patrones)
+def _coincide_alguno(rel, patrones):
+    """'rel' es la ruta desde la carpeta recorrida. Un patrón con '/' se compara con la ruta; los demás, con el nombre."""
+    nombre = rel.rsplit('/', 1)[-1]
+    for p in patrones:
+        p = p.replace('\\', '/')
+        p = p[2:] if p.startswith('./') else p
+        if fnmatch.fnmatch(nombre, p.rstrip('/')) or nombre == p:
+            return True
+        p = p.rstrip('/')
+        while p.startswith('**/'):
+            p = p[3:]
+            if '/' not in p and fnmatch.fnmatch(nombre, p):
+                return True
+        if p.endswith('/**') or p.endswith('/*') and fnmatch.fnmatch(rel, p[:-2]):
+            p = p.rstrip('*').rstrip('/')
+        if '/' in p and (fnmatch.fnmatch(rel, p) or fnmatch.fnmatch(rel, p + '/*')):
+            return True
+    return False
+
+
+def _sin_efecto(base, mods):
+    """El primer 'exclude' con espacios o con una ruta entera que no deja nada afuera, o None: seguramente son varios sin
+    la coma en el medio, y pasarlo por alto se llevaría lo que había que cuidar."""
+    dudosos = [p for p in _lista_mod(mods, 'exclude') if re.search(r'\s', p) or os.path.isabs(p) or re.match('[A-Za-z]:', p)]
+    if not dudosos:
+        return None
+    for root, dirs, files in os.walk(base):
+        rel = os.path.relpath(root, base).replace('\\', '/')
+        for n in dirs + files:
+            completa = n if rel == '.' else f'{rel}/{n}'
+            dudosos = [p for p in dudosos if not _coincide_alguno(completa, [p])]
+        if not dudosos:
+            return None
+    return dudosos[0]
 
 
 def _timestamp(stat, campo):
@@ -196,6 +292,8 @@ def iter_files(base, mods):
     base_depth = base.rstrip(os.sep).count(os.sep)
 
     for root, dirs, files in os.walk(base, topdown=True, followlinks=follow):
+        prefijo = root[len(base):].replace(os.sep, '/').strip('/')
+        prefijo += '/' if prefijo else ''
         # Profundidad
         nivel = root.rstrip(os.sep).count(os.sep) - base_depth
         if depth is not None and nivel >= depth:
@@ -208,7 +306,7 @@ def iter_files(base, mods):
                 continue
             if not include_hidden and d.startswith('.'):
                 continue
-            if exclude and _coincide_alguno(d, exclude):
+            if exclude and _coincide_alguno(prefijo + d, exclude):
                 continue
             if not follow and os.path.islink(os.path.join(root, d)):
                 continue
@@ -218,9 +316,9 @@ def iter_files(base, mods):
         for nombre in files:
             if not include_hidden and nombre.startswith('.'):
                 continue
-            if exclude and _coincide_alguno(nombre, exclude):
+            if exclude and _coincide_alguno(prefijo + nombre, exclude):
                 continue
-            if only and not _coincide_alguno(nombre, only):
+            if only and not _coincide_alguno(prefijo + nombre, only):
                 continue
             ruta = os.path.join(root, nombre)
             try:
@@ -335,7 +433,7 @@ def export_inventory(ruta_base, mods):
 def _inventory_group_extension(filas, mods):
     agg = {}
     for f in filas:
-        e = f['ext'] or '(sin ext)'
+        e = f['ext'] or _t('ops_sin_ext')
         d = agg.setdefault(e, {'ext': e, 'count': 0, 'size': 0})
         d['count'] += 1
         d['size'] += f['size']
@@ -443,12 +541,14 @@ def _quizas_output_to(contenido, mods, ruta, prefijo='export'):
         ruta_salida = os.path.abspath(os.path.join(exports_dir, destino))
         if not ruta_salida.startswith(exports_dir + os.sep):
             raise ValueError(_t('ops_output_afuera'))
-        os.makedirs(exports_dir, exist_ok=True)
-        with open(ruta_salida, 'w', encoding='utf-8', newline='') as f:
+        os.makedirs(os.path.dirname(ruta_salida), exist_ok=True)
+        with open(ruta_salida + '.parcial', 'w', encoding='utf-8', newline='') as f:
             f.write(contenido)
+        os.replace(ruta_salida + '.parcial', ruta_salida)       # si se cancela a la mitad, lo que había sigue ahí
         return _t('ops_output_ok', destino=destino, n=len(contenido))
     except Exception as e:
-        return _t('ops_output_fail', destino=destino, e=e) + f"\n\n{contenido}"
+        mods['_falla'] = _t('ops_output_fail', destino=destino, e=e)     # la ve quien informa cómo salió
+        return mods['_falla'] + f"\n\n{contenido}"
 
 
 # ==========================================================================
@@ -520,7 +620,7 @@ def export_duplicates(ruta_base, mods):
     hash_algo = (mods.get('hash_algo') or 'md5').strip().lower()
     sample = _bool_mod(mods, 'hash_sample', False)
     if 'min_size' not in mods:
-        mods = dict(mods, min_size='1MB')  # default sensato
+        mods['min_size'] = '1MB'  # default sensato
 
     # Agrupar primero por (tamaño) para acelerar; luego por hash dentro del grupo.
     por_tam = {}
@@ -614,22 +714,28 @@ def batch_move(ruta_destino, lineas, mods, config):
     Con 'base: C:/Users/x/Downloads' las rutas pueden escribirse relativas a
     esa carpeta: con muchas líneas ahorra casi la mitad de los tokens.
     """
-    base = mods.get('base')
-    pares = []  # (origen, destino); sin destino = renglón que no se entiende
+    base = mods.get('base') and limpiar_nombre(mods['base'])
+    pares = []
+    lineas = [re.sub(r'\s*(?:→|⟶|➜|=>|-->)\s*', ' -> ', l) for l in lineas]
     if ruta_destino:
         destino_dir = _resolver(ruta_destino, base)
         for origen in lineas:
-            o = _resolver(origen, base)
+            if '->' in origen:
+                raise ValueError(_t('ops_renglon_no_va', cmd=f'BATCH_MOVE:{ruta_destino}', linea=origen))
+            o = _resolver(limpiar_nombre(origen), base)
             pares.append((o, os.path.join(destino_dir, os.path.basename(o))))
     else:
         for l in lineas:
-            if '->' not in l:
-                pares.append((l, None))
-                continue
-            o, d = l.split('->', 1)
-            o, d = _resolver(o.strip(), base), d.strip()
+            partes = [limpiar_nombre(x) for x in l.split('->')]
+            if len(partes) != 2 or not all(partes):
+                raise ValueError(f"{l}: {_t('ops_d_sin_flecha')}")
+            o, d = _resolver(partes[0], base), partes[1]
+            if re.search(r'[/\\]\s|\s(#|//)', d):        # "T/ (fotos)": lo que sigue a la barra es un comentario
+                raise ValueError(f"{l}: {_t('ops_d_destino_raro')}")
             # Destino terminado en '/': es una carpeta, se conserva el nombre.
             es_carpeta = d.endswith(('/', '\\'))
+            if not es_carpeta and os.path.splitext(o)[1] and not os.path.splitext(d)[1] and not os.path.isdir(o):
+                raise ValueError(f"{l}: {_t('ops_d_falta_barra')}")
             d = _resolver(d, base)
             pares.append((o, os.path.join(d, os.path.basename(o)) if es_carpeta else d))
 
@@ -644,10 +750,7 @@ def batch_move(ruta_destino, lineas, mods, config):
     exitos = 0
     simulado = dict(config.get('_simulado') or {}) if dry else None
     for origen, dest in pares:
-        if dest is None:
-            estado, detalle, dest = 'error', _t('ops_d_sin_flecha'), '?'
-        else:
-            estado, detalle = _mover_uno(origen, dest, simulado, config.get('_respaldo'))
+        estado, detalle = _mover_uno(origen, dest, simulado, config.get('_respaldo'))
         if estado == 'ok':
             exitos += 1
         results.append({'cmd': 'BATCH_MOVE', 'source': origen.replace('\\', '/'),
@@ -674,8 +777,10 @@ def _mover_uno(origen, dest, simulado, respaldo=None):
 
     if not existe(origen):
         return 'error', _t('ops_d_src_missing')
-    if es_de_git(dest):
+    if es_de_git(dest) or es_de_git(origen):
         return 'error', _t('io_es_git')
+    if es_intocable(origen):
+        return 'error', _t('ops_d_intocable')
     # En Windows 'Foto.jpg' y 'foto.jpg' son el mismo archivo: cambiar solo eso no pisa nada.
     solo_mayusculas = origen != dest and os.path.normcase(origen) == os.path.normcase(dest)
     if existe(dest) and not solo_mayusculas:
@@ -685,13 +790,21 @@ def _mover_uno(origen, dest, simulado, respaldo=None):
         simulado[os.path.normcase(dest)] = True
         return 'ok', _t('ops_d_sim')
     try:
+        from chispita_core.deshacer import llevar
         if respaldo is not None:
             respaldo.movido(origen, dest)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
-        shutil.move(origen, dest)
+        llevar(origen, dest)
+        if respaldo is not None:
+            respaldo.listo()
         return 'ok', ''
     except Exception as e:
-        return 'error', str(e)
+        return 'error', _error(e)
+
+
+def _error(e):
+    from chispita_core.io import en_palabras
+    return en_palabras(e)
 
 
 # ==========================================================================
@@ -702,25 +815,31 @@ def batch_rename(ruta_base, mods, config):
     patron = mods.get('pattern')
     template = mods.get('template')
     if not patron or not template:
-        return {'ok': False, 'contenido': _t('ops_rename_need'),
-                'results': [], 'affected': 0, 'blocked': False}
+        raise ValueError(_t('ops_rename_need'))
+    if not os.path.isdir(ruta):
+        raise ValueError(_t('ops_err_no_exist', cmd='BATCH_RENAME', ruta=ruta))
+    malo = _sin_efecto(ruta, mods)
+    if malo:
+        raise ValueError(_t('ops_exclude_sin_efecto', valor=malo))
     try:
         rex = re.compile(patron)
     except re.error as e:
-        return {'ok': False, 'contenido': _t('ops_rename_badpat', e=e),
-                'results': [], 'affected': 0, 'blocked': False}
+        raise ValueError(_t('ops_rename_badpat', e=e))
+    if [n for n in re.findall(r'\{(\d+)\}', template) if not 0 < int(n) <= rex.groups] or re.search(r'[/\\]', template):
+        raise ValueError(_t('ops_rename_badtemplate', t=template, n=rex.groups))
 
     candidatos = []
     for archivo, _st in iter_files(ruta, {k: v for k, v in mods.items()
                                           if k not in ('pattern', 'template')}):
         nombre = os.path.basename(archivo)
-        m = rex.fullmatch(nombre) or rex.match(nombre)
+        m = rex.fullmatch(nombre)
         if not m:
+            if rex.match(nombre):       # lo que el pattern no nombra se perdería: ".jpg", por ejemplo
+                raise ValueError(_t('ops_rename_parcial', nombre=nombre))
             continue
-        nuevo = template
-        for i, g in enumerate(m.groups(), start=1):
-            nuevo = nuevo.replace('{' + str(i) + '}', g or '')
-        candidatos.append((archivo, os.path.join(os.path.dirname(archivo), nuevo)))
+        nuevo = re.sub(r'\{(\d+)\}', lambda g: m.group(int(g.group(1))) or '', template)
+        if nuevo != nombre:             # el que ya se llama así no se toca
+            candidatos.append((archivo, os.path.join(os.path.dirname(archivo), nuevo)))
 
     permitido, msg = _chequear_tope(len(candidatos), mods, config)
     if not permitido:
@@ -742,7 +861,8 @@ def batch_rename(ruta_base, mods, config):
         lineas_out.append(f"  [{estado.upper()}] {os.path.basename(origen)} -> "
                           f"{os.path.basename(dest)}" + (f"  ({detalle})" if detalle else ""))
     if not candidatos:
-        lineas_out.append(_t('ops_rename_none'))
+        lineas_out.append('  [SKIP] ' + _t('ops_rename_none'))
+        results.append({'cmd': 'BATCH_RENAME', 'path': ruta.replace('\\', '/'), 'status': 'skip', 'detail': _t('ops_rename_none')})
     if not dry and exitos:
         registrar_log('BATCH_RENAME', exitos, f"pattern={patron} in {ruta}",
                       'ok' if exitos == len(candidatos) else 'partial')
@@ -761,15 +881,20 @@ def trash(ruta, lineas, mods, config):
       - 'lineas' = varias rutas puntuales (relativas a 'base:' si se indica).
     """
     objetivos = []
-    tiene_filtros = any(k in mods for k in ('only', 'exclude', 'min_size', 'max_size',
-                                            'older_than', 'newer_than', 'depth'))
+    tiene_filtros = any(k in mods for k in FILTROS)
+    base = mods.get('base') and limpiar_nombre(mods['base'])
     if ruta:
-        ruta_abs = _resolver(ruta, mods.get('base'))
-        if os.path.isdir(ruta_abs) and tiene_filtros:
+        ruta_abs = _resolver(ruta, base)
+        if tiene_filtros and os.path.lexists(ruta_abs):
+            if es_de_git(ruta_abs):
+                raise ValueError(_t('io_es_git'))
+            malo = _sin_efecto(ruta_abs, mods)
+            if malo:
+                raise ValueError(_t('ops_exclude_sin_efecto', valor=malo))
             objetivos = [a for a, _ in iter_files(ruta_abs, mods)]
         else:
             objetivos = [ruta_abs]
-    objetivos += [_resolver(l, mods.get('base')) for l in lineas]
+    objetivos += [_resolver(limpiar_nombre(l), base) for l in lineas]
 
     permitido, msg = _chequear_tope(len(objetivos), mods, config)
     if not permitido:
@@ -783,7 +908,7 @@ def trash(ruta, lineas, mods, config):
         lineas_out.append(_t('ops_no_s2t_warn'))
     exitos = 0
     for obj in objetivos:
-        estado, detalle = _trash_uno(obj, dry)
+        estado, detalle = _trash_uno(obj, dry, config.get('_respaldo'))
         if estado == 'ok':
             exitos += 1
         results.append({'cmd': 'TRASH', 'path': obj.replace('\\', '/'),
@@ -791,7 +916,8 @@ def trash(ruta, lineas, mods, config):
         lineas_out.append(f"  [{estado.upper()}] {obj.replace(chr(92), '/')}"
                           + (f"  ({detalle})" if detalle else ""))
     if not objetivos:
-        lineas_out.append(_t('ops_no_targets'))
+        lineas_out.append('  [SKIP] ' + _t('ops_no_targets'))
+        results.append({'cmd': 'TRASH', 'path': ruta or '', 'status': 'skip', 'detail': _t('ops_no_targets')})
     if not dry and exitos:
         registrar_log('TRASH', exitos, f"{ruta or 'list'} "
                       + (f"filters={ {k: mods[k] for k in mods if k in ('only','older_than')} }"
@@ -801,17 +927,23 @@ def trash(ruta, lineas, mods, config):
             'affected': exitos, 'blocked': False}
 
 
-def _trash_uno(obj, dry):
+def _trash_uno(obj, dry, respaldo=None):
     if not os.path.lexists(obj):
         return 'error', _t('ops_d_missing')
     if es_intocable(obj):
         return 'error', _t('ops_d_intocable')
+    if es_de_git(obj):
+        return 'error', _t('io_es_git')
     if dry:
         return 'ok', _t('ops_d_sim')
     if not _HAY_SEND2TRASH:
         return 'error', _t('ops_d_no_s2t')
     try:
+        if respaldo is not None:
+            respaldo.ajeno('papelera', obj)
         send2trash(obj)
         return 'ok', ''
     except Exception as e:
-        return 'error', str(e)
+        if respaldo is not None:
+            respaldo.anular()
+        return 'error', _error(e)

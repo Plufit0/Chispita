@@ -140,15 +140,17 @@ def test_git_lento_no_congela_la_ventana(abrir, tmp_path, monkeypatch):     # no
     app = abrir()
     app.project_path.set(str(tmp_path))
     hechos = []
-    monkeypatch.setattr(io, 'get_current_branch', lento(0, 'prueba'))
+    for cual, valor in (('get_current_branch', 'prueba'), ('_repo_de', 'x'), ('existe_rama', True)):
+        monkeypatch.setattr(io, cual, lento(0, valor))
     monkeypatch.setattr(io, 'is_git_clean', lento(1.5, False))
-    monkeypatch.setattr(io, 'run_git_commit', lambda *a, **k: hechos.append((a, k['cwd'], app.is_running)))
+    monkeypatch.setattr(io, 'run_git_commit',
+                        lambda *a, **k: hechos.append((a, k['cwd'], app.is_running)) or {'estado': 'ok', 'detalle': ''})
     monkeypatch.setattr(io, 'checkout_main_branch', lento(0, (True, '')))
     antes = app._estado_actual
     assert pausa_mas_larga(app.root, app.return_to_main_branch_ui) < 1
-    assert hechos == [(('Auto-commit al volver a main',), str(tmp_path), True)]
+    assert hechos == [((translator.get('git_antes_de_volver'),), str(tmp_path), True)]
     salida = app.output_text.get('1.0', 'end')
-    assert 0 <= salida.find(translator.get('git_err_dirty')) < salida.find(translator.get('git_msg_main_success'))
+    assert 0 <= salida.find(translator.get('git_guarde_antes')) < salida.find(translator.get('git_msg_main_success'))
     assert not app.is_running and app._estado_actual == antes and app.btn_run.instate(['!disabled'])
 
     monkeypatch.setattr(io, 'get_git_history', lento(1.5, []))
@@ -159,7 +161,8 @@ def test_cerrar_con_git_a_medias_espera_a_que_termine(abrir, tmp_path, monkeypat
     app = abrir()
     app.project_path.set(str(tmp_path))
     hechos = []
-    monkeypatch.setattr(io, 'get_current_branch', lento(0, 'prueba'))
+    for cual, valor in (('get_current_branch', 'prueba'), ('_repo_de', 'x'), ('existe_rama', True)):
+        monkeypatch.setattr(io, cual, lento(0, valor))
     monkeypatch.setattr(io, 'is_git_clean', lento(0.5, True))
     monkeypatch.setattr(io, 'checkout_main_branch', lambda cwd: hechos.append(cwd) or (True, ''))
     app.root.after(100, app.root.destroy)
@@ -241,5 +244,5 @@ def test_arranca_rapido_y_aguanta_un_proyecto_grande(tmp_path):
         assert tarda(lambda: orden(p)) < 8
     largo = '\n'.join(f'    valor_{i} = calcular({i}, "{i * 7}")' for i in range(6000))
     assert tarda(lambda: io.fragmento_parecido(largo, largo[90000:90300].replace('calcular', 'medir'))) < 8
-    assert min(tarda(lambda: subprocess.run([sys.executable, os.path.join(RAIZ, 'chispita.py'), 'no_esta'], cwd=p, check=True,
+    assert min(tarda(lambda: subprocess.run([sys.executable, os.path.join(RAIZ, 'chispita.py'), 'no_esta'], cwd=p,
                                             capture_output=True)) for _ in range(3)) < 4

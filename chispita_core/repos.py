@@ -148,10 +148,12 @@ def _rama_de_resto(url, resto):
     De '/tree/claude/arreglo/src' hay que adivinar dónde termina la rama
     (pueden tener barras). Se pregunta al servidor y gana la más larga.
     """
-    r = _git(['ls-remote', '--heads', '--', url], espera=60)
-    ramas = [l.split('refs/heads/', 1)[1] for l in r.stdout.splitlines() if 'refs/heads/' in l]
+    r = _git(['ls-remote', '--heads', '--tags', '--', url], espera=60)
+    if r.returncode:
+        raise ErrorRepo((r.stderr.strip().splitlines() or ['git ls-remote'])[-1][:300])
+    ramas = [m.group(1) for m in (re.search(r'refs/(?:heads|tags)/(.+?)(?:\^\{\})?$', l) for l in r.stdout.splitlines()) if m]
     candidatas = [b for b in ramas if resto == b or resto.startswith(b + '/')]
-    return max(candidatas, key=len) if candidatas else None
+    return max(candidatas, key=len, default=None)
 
 
 def _limpiar_a_medias(carpeta, existia):
@@ -166,6 +168,8 @@ def _limpiar_a_medias(carpeta, existia):
 def _clonar(info, destino, rama, historial):
     if not rama and info['resto']:
         rama = _rama_de_resto(info['clonar'], info['resto'])
+        if not rama:                # bajar la principal y decir que salió bien no es lo que se pidió
+            raise ErrorRepo(_t('repo_rama_no_esta', r=info['resto']))
     args = ['clone', '--quiet']
     if not historial:
         args += ['--depth', '1']
@@ -274,6 +278,27 @@ def _bajar_zip(info, destino, rama, avance):
 # ==========================================================================
 #  ENTRADA PRINCIPAL
 # ==========================================================================
+def _destino(info, destino):
+    final = os.path.abspath(os.path.expanduser(destino or info['nombre']))
+    if destino and (destino.endswith(('/', '\\')) or
+                    (os.path.isdir(final) and os.listdir(final))):
+        final = os.path.join(final, info['nombre'])
+    if os.path.exists(final) and (not os.path.isdir(final) or os.listdir(final)):
+        raise ErrorRepo(_t('repo_ya_existe', ruta=final.replace('\\', '/')))
+    return final
+
+
+def revisar(url, destino=None, rama=None, metodo='auto'):
+    """Lo que se puede saber antes de bajar nada: frena con una excepción si la dirección, la rama o la carpeta no sirven."""
+    metodo = (metodo or 'auto').strip().lower()
+    info = interpretar(url)
+    if metodo not in ('auto', 'git', 'zip'):
+        raise ErrorRepo(_t('repo_metodo_malo', m=metodo))
+    if rama and (rama.startswith('-') or re.search(r'[\s~^:?*\[\\]|\.\.', rama)):
+        raise ErrorRepo(_t('repo_rama_mala', r=rama))
+    return info, metodo, _destino(info, destino)
+
+
 def bajar(url, destino=None, rama=None, metodo='auto', historial=False, avance=None):
     """
     Baja el repo y devuelve {'ok', 'contenido', 'ruta', 'metodo'}.
@@ -281,20 +306,8 @@ def bajar(url, destino=None, rama=None, metodo='auto', historial=False, avance=N
                se crea ahí una subcarpeta con el nombre del repo.
       metodo:  'auto' (git y, si no se puede, zip), 'git' o 'zip'.
     """
-    metodo = (metodo or 'auto').strip().lower()
     try:
-        info = interpretar(url)
-        if metodo not in ('auto', 'git', 'zip'):
-            raise ErrorRepo(_t('repo_metodo_malo', m=metodo))
-        if rama and (rama.startswith('-') or re.search(r'[\s~^:?*\[\\]|\.\.', rama)):
-            raise ErrorRepo(_t('repo_rama_mala', r=rama))
-        final = os.path.abspath(os.path.expanduser(destino or info['nombre']))
-        if destino and (destino.endswith(('/', '\\')) or
-                        (os.path.isdir(final) and os.listdir(final))):
-            final = os.path.join(final, info['nombre'])
-        if os.path.exists(final) and (not os.path.isdir(final) or os.listdir(final)):
-            raise ErrorRepo(_t('repo_ya_existe', ruta=final.replace('\\', '/')))
-
+        info, metodo, final = revisar(url, destino, rama, metodo)
         usado, errores = None, []
         existia = os.path.isdir(final)
         if info['clonar'] and metodo != 'zip':

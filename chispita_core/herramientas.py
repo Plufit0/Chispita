@@ -598,12 +598,14 @@ def separar_rango(espec):
     return espec.strip(), None, None
 
 
-def leer(especificaciones, base='.', numeros=False, max_lineas=2000):
+def leer(especificaciones, base='.', numeros=False, max_lineas=2000, fallas=None):
     """
     Contenido de uno o varios archivos, con rangos opcionales:
         leer(['core/ops.py:56-81', 'README.md'])
     Sin número de línea por defecto (es lo que más encarece una lectura).
+    En 'fallas' (una lista) se anota lo que no se pudo leer.
     """
+    fallas = [] if fallas is None else fallas
     if isinstance(especificaciones, str):
         especificaciones = [e for e in especificaciones.split(';') if e.strip()]
     partes = []
@@ -613,15 +615,21 @@ def leer(especificaciones, base='.', numeros=False, max_lineas=2000):
         abs_ = ruta_limpia if os.path.isabs(ruta_limpia) else os.path.join(base, ruta_limpia)
         if not os.path.isfile(abs_):
             partes.append(f"=== {ruta_limpia}\n{_t('h_no_existe', ruta=ruta_limpia)}")
+            fallas.append(_t('h_no_existe', ruta=ruta_limpia))
             continue
         if not es_texto(abs_):
             partes.append(f"=== {ruta_limpia}\n{_t('h_binario')}")
+            fallas.append(f"{ruta_limpia}: {_t('h_binario')}")
             continue
         lineas = _leer(abs_).split('\n')
         if lineas and lineas[-1] == '':
             lineas.pop()
         total = len(lineas)
         ini = ini or 1
+        if ini > max(total, 1):
+            partes.append(f"=== {ruta_limpia}\n{_t('h_sin_renglones', t=total, ruta=ruta_limpia)}")
+            fallas.append(_t('h_sin_renglones', t=total, ruta=ruta_limpia))
+            continue
         fin = min(fin or total, total)
         seleccion = lineas[ini - 1:fin]
         aviso = ''

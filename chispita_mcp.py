@@ -101,8 +101,10 @@ def _llamar(nombre, a):
                                          distinguir=not a.get('ignorar_mayusculas'), **filtros)
     if nombre == 'leer':
         archivos = a['archivos']
-        return True, herramientas.leer([archivos] if isinstance(archivos, str) else archivos,
-                                       numeros=bool(a.get('numeros')))
+        fallas = []
+        texto = herramientas.leer([archivos] if isinstance(archivos, str) else archivos,
+                                  numeros=bool(a.get('numeros')), fallas=fallas)
+        return not fallas, texto
     if nombre == 'pc':
         texto = acciones.pc(a['que'], ruta, top=a.get('top') or 40,
                             profundidad=a.get('profundidad') or 1, min_tam=a.get('min_tam'),
