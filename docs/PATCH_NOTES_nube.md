@@ -6,7 +6,10 @@
 - Si un comando viene mal escrito, lo entiende cuando es claro; si no, frena todo. Antes se lo salteaba y hacía los demás.
 - Si a un comando le falta el cierre, el que sigue ya no termina escrito adentro de tu archivo.
 - El tilde verde aparece solo cuando el programa terminó y confirmó que los archivos quedaron como se pidió. Si se corta a la mitad, es un error y te ofrece deshacer.
-- Si había que mover algo y no se pudo, no borra la carpeta de donde salía.
+- Si había que mover algo y no se pudo, no borra la carpeta de donde salía, ni cambia el código que contaba con eso.
+- Si la IA quiso cuidar archivos ("menos los .pdf") y lo escribió mal, frena. Antes se los llevaba a la papelera.
+- Un ensayo mal escrito frena. Antes se hacía de verdad.
+- Si la IA nombra un archivo para decir que no lo va a borrar, no lo borra.
 - Cambiar "80" ya no rompe un "8080", y cambiar un renglón por varios respeta la sangría.
 - Dos Chispita a la vez se esperan: antes una pisaba el cambio de la otra.
 
@@ -19,6 +22,8 @@
 - Si le ponés nombre a una versión, el nombre queda siempre. Podés usar espacios y acentos.
 - Al volver a la rama principal te dice dónde quedó lo del día.
 - "Ir a esta versión" primero te pide el nombre: si te arrepentís, no tocó nada.
+- Deshacer guarda una copia de lo que agregaste después, también si el archivo cambió de lugar.
+- Si algo no entró en la versión guardada, te lo dice.
 - "Deshacer lo último" después de mandar algo a la papelera te avisa. Antes deshacía otra cosa.
 - Si deshacés algo, podés volver a pegarlo sin que pregunte.
 

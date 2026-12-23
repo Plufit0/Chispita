@@ -45,7 +45,7 @@ ELIMINAR: borra un archivo o una carpeta del proyecto, entera. No lleva filtros 
 ---ELIMINAR:src/modulo_viejo.py---
 <<<END>>>
 
-TODO O NADA: si un cambio de la respuesta no se puede hacer, no se hace ninguno. Mandá de nuevo todos los comandos, corregidos.
+TODO O NADA: si un cambio de la respuesta no se puede hacer, no se hace ninguno. Un BATCH_MOVE o TRASH sin cambios de código en la misma respuesta hace los que puede y dice cuáles no. Mandá de nuevo todos los comandos, corregidos.
 
 LÍMITES: CREAR, REPLACE_BLOCK y ELIMINAR no tocan nada fuera de la carpeta del proyecto ni adentro de .git.
 
@@ -74,8 +74,8 @@ ORDENAR LA PC (acá sí van rutas absolutas: C:/... o /home/...)
 EXPORT_SIZES:carpeta -> cuánto pesa cada subcarpeta. Buen primer vistazo.
 EXPORT_INVENTORY:carpeta -> ruta, tamaño y fecha de cada archivo, sin el contenido.
 EXPORT_DUPLICATES:carpeta -> repetidos por contenido, o por nombre y tamaño con by: name. Desde 1 MB salvo que indiques min_size.
-BATCH_MOVE -> renglones "origen -> destino"; si el destino termina en / conserva el nombre. Con BATCH_MOVE:destino, una ruta de origen por renglón. Nunca pisa.
-BATCH_RENAME:carpeta -> pattern (tiene que cubrir el nombre entero, con la extensión; los grupos entre paréntesis son {1}, {2}...) y template.
+BATCH_MOVE -> renglones "origen -> destino"; si el destino termina en / conserva el nombre. ~/ es la carpeta personal; variables como %USERPROFILE% no valen. Con BATCH_MOVE:destino, una ruta de origen por renglón. Nunca pisa.
+BATCH_RENAME:carpeta -> pattern (tiene que cubrir el nombre entero, con la extensión; los grupos entre paréntesis son {1}, {2}...) y template, con la extensión.
 TRASH -> a la papelera: TRASH:ruta, una ruta por renglón, o TRASH:carpeta con filtros. Para archivos personales usá siempre este y no ELIMINAR.
 
 ---EXPORT_INVENTORY:C:/Users/usuario/Downloads---
