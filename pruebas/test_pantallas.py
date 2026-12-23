@@ -25,6 +25,7 @@ def abrir(tmp_path, monkeypatch):
     """Abre la ventana con la configuración que se pida (None: primer arranque)."""
     import gui
     monkeypatch.setattr(gui, 'DATOS', str(tmp_path))
+    monkeypatch.setattr(gui, 'DE_ANTES', str(tmp_path))
     monkeypatch.setattr(gui, 'detectar_faltantes', lambda base: [])
     raices = []
 
@@ -325,7 +326,7 @@ def test_una_respuesta_sin_comandos_da_la_guia(en_proyecto, idioma, guia):
     assert completa[0] in texto and completa[-1] not in texto, 'pide la respuesta de nuevo, no "Listo"'
 
 
-@pytest.mark.parametrize('guia', ['guia.txt', 'guia_corta.txt', 'guia_corta_en.txt'])
+@pytest.mark.parametrize('guia', ['guia.txt', 'guia_en.txt', 'guia_corta.txt', 'guia_corta_en.txt'])
 def test_pegar_la_guia_no_ejecuta_sus_ejemplos(en_proyecto, tmp_path, guia):
     _pegar(en_proyecto, open(os.path.join(RAIZ, guia), encoding='utf-8').read())
     assert os.listdir(tmp_path / 'p') == ['a.txt']

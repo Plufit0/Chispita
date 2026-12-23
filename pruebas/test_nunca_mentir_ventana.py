@@ -163,8 +163,9 @@ def test_ir_a_una_version_primero_pide_el_nombre(con_git):
     con(app.root, lambda: app._dialogo_historial(str(p)), elegir, nombrar('Versión del martes'))
     assert rama(p) == 'Version-del-martes' and commits(p) == 2 and not (p / 'hoy.txt').exists()
     dicho = []
-    con(app.root, lambda: app._dialogo_historial(str(p)), elegir, nombrar('main'), lambda d: dicho.append(leer(d)))
-    assert 'main' in dicho[0] and rama(p) == 'Version-del-martes'
+    con(app.root, lambda: app._dialogo_historial(str(p)), elegir, nombrar('main'),
+        lambda d: 'main' in leer(d) and dicho.append(leer(d)))         # el aviso puede tardar en aparecer
+    assert dicho and rama(p) == 'Version-del-martes'
 
 
 def test_si_no_pudo_guardar_no_viaja(con_git, monkeypatch):

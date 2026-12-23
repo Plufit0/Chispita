@@ -189,7 +189,7 @@ def test_un_texto_larguisimo_no_se_cuelga():
 
 # Las guías
 
-@pytest.mark.parametrize('guia', ['guia.txt', 'guia_corta.txt', 'guia_corta_en.txt'])
+@pytest.mark.parametrize('guia', ['guia.txt', 'guia_en.txt', 'guia_corta.txt', 'guia_corta_en.txt'])
 def test_los_ejemplos_de_las_guias_andan(guia):
     texto = open(os.path.join(RAIZ, guia), encoding='utf-8').read()
     pedidos = [p for p in parsear_supertexto(texto) if p['comando'] != 'COMANDO']
@@ -198,12 +198,13 @@ def test_los_ejemplos_de_las_guias_andan(guia):
 
 
 def test_las_guias_nombran_todos_los_comandos():
-    from chispita_core.parser import COMANDOS_CONOCIDOS
-    completa = open(os.path.join(RAIZ, 'guia.txt'), encoding='utf-8').read()
-    assert not [c for c in COMANDOS_CONOCIDOS if c not in completa]
-    es, en = (open(os.path.join(RAIZ, g), encoding='utf-8').read() for g in ('guia_corta.txt', 'guia_corta_en.txt'))
+    from chispita_core.parser import COMANDOS_CONOCIDOS, MODIFICADORES_CONOCIDOS
+    es, en, corta, corta_en = (open(os.path.join(RAIZ, g), encoding='utf-8').read()
+                               for g in ('guia.txt', 'guia_en.txt', 'guia_corta.txt', 'guia_corta_en.txt'))
+    assert not [c for c in COMANDOS_CONOCIDOS if c not in es or c not in en]
     for comando in COMANDOS_CONOCIDOS:
-        assert (comando in es) == (comando in en), comando
+        assert (comando in corta) == (comando in corta_en), comando
+    assert not [m for m in MODIFICADORES_CONOCIDOS if (m in es) != (m in en)] and es.count('\n') + 2 == en.count('\n')
 
 
 def test_la_guia_corta_es_corta():

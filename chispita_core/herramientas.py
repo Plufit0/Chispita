@@ -221,7 +221,7 @@ def _resumir_nombres(nombres, max_nombres):
     if len(base) <= max_nombres:
         texto = ' '.join(_q(n) for n in base)
     else:
-        exts = Counter(os.path.splitext(n)[1].lower() or '(sin ext)' for n in base)
+        exts = Counter(os.path.splitext(n)[1].lower() or _t('ops_sin_ext') for n in base)
         visibles = [n for n in base if os.path.splitext(n)[1].lower() in EXT_ESQUEMA][:max_nombres]
         if not visibles:
             visibles = base[:3]
@@ -725,7 +725,7 @@ def resumen(ruta='.', lineas_readme=8):
     total = sum(tam.values())
     por_ext = {}
     for a in archivos:
-        e = os.path.splitext(a)[1].lower() or '(sin ext)'
+        e = os.path.splitext(a)[1].lower() or _t('ops_sin_ext')
         c = por_ext.setdefault(e, [0, 0])
         c[0] += 1
         c[1] += tam[a]

@@ -23,6 +23,7 @@ import re
 import csv
 import io
 import time
+import uuid
 import fnmatch
 from collections import Counter
 import hashlib
@@ -616,9 +617,15 @@ def _quizas_output_to(contenido, mods, ruta, prefijo='export'):
         if not ruta_salida.startswith(exports_dir + os.sep):
             raise ValueError(_t('ops_output_afuera'))
         os.makedirs(os.path.dirname(ruta_salida), exist_ok=True)
-        with open(ruta_salida + '.parcial', 'w', encoding='utf-8', newline='') as f:
-            f.write(contenido)
-        os.replace(ruta_salida + '.parcial', ruta_salida)       # si se cancela a la mitad, lo que había sigue ahí
+        parcial = f'{ruta_salida}.{uuid.uuid4().hex[:8]}.parcial'       # propio: otra Chispita puede estar escribiendo el mismo
+        try:
+            with open(parcial, 'w', encoding='utf-8', newline='') as f:
+                f.write(contenido)
+            os.replace(parcial, ruta_salida)                    # si se corta a la mitad, lo que había sigue ahí
+        except BaseException:
+            if os.path.exists(parcial):
+                os.remove(parcial)
+            raise
         return _t('ops_output_ok', destino=destino, n=len(contenido))
     except Exception as e:
         mods['_falla'] = _t('ops_output_fail', destino=destino, e=e)     # la ve quien informa cómo salió
@@ -1044,6 +1051,9 @@ def _trash_uno(obj, sim, respaldo=None):
     try:
         if respaldo is not None:
             respaldo.ajeno('papelera', obj)
+    except Exception as e:                  # no se pudo ni anotar: no hay nada que anular
+        return 'error', _error(e)
+    try:
         send2trash(obj)
         return 'ok', ''
     except Exception as e:

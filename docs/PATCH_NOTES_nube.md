@@ -24,11 +24,13 @@
 - "Ir a esta versión" primero te pide el nombre: si te arrepentís, no tocó nada.
 - Deshacer guarda una copia de lo que agregaste después, también si el archivo cambió de lugar.
 - Si algo no entró en la versión guardada, te lo dice.
-- "Deshacer lo último" después de mandar algo a la papelera te avisa. Antes deshacía otra cosa.
+- "Deshacer lo último" después de mandar algo a la papelera te avisa. Antes deshacía otra cosa. Si seguís, te aclara que lo que va a deshacer no es lo último.
+- Si un archivo estaba abierto y "Deshacer" no pudo, al reintentar queda todo como antes, sin carpetas de más.
 - Si deshacés algo, podés volver a pegarlo sin que pregunte.
 
 **Para usarla**
-- El nombre del proyecto se ve siempre, aunque la ruta sea larga.
+- El nombre del proyecto se ve siempre, aunque la ruta sea larga, y también en el título de la ventana.
+- En inglés, la guía completa para la IA también está en inglés.
 - Una lectura larga se puede cancelar.
 - Recuerda tus proyectos la abras desde donde la abras, y arranca aunque no pueda escribir en su carpeta.
 - Si no puede instalar algo que falta, te dice por qué.

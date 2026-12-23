@@ -3,6 +3,7 @@ from tkinter import ttk, filedialog
 import json
 import os
 import re
+import site
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,7 @@ from chispita_core.utils import abrir, correr, de_a_uno
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATOS = BASE        # dónde van las preferencias y el historial: junto al programa, se lo abra desde donde se lo abra
+DE_ANTES = os.getcwd()
 CONFIG, HISTORIAL = "gui_config.json", "chispita_history.json"
 # Va acá porque iconos.py es el mismo archivo en las dos herramientas.
 iconos.ICONOS.setdefault("deshacer", [(1, "l", [(4.5, 8.5), (19.5, 8.5), (19.5, 19.5), (8, 19.5)], 5),
@@ -42,20 +44,26 @@ def _lugares(*nombre):
 
 
 def leer_datos(nombre):
-    """El más nuevo de los que haya, o {}."""
+    """
+    El más nuevo de los que haya, o {}. Las versiones anteriores los dejaban en la carpeta desde donde se abría el programa:
+    si está ahí, se pasa a su lugar.
+    """
     def fecha(ruta):
         try:
             return os.path.getmtime(ruta)
         except OSError:
             return -1
-    for ruta in sorted(_lugares(nombre), key=fecha, reverse=True):
+    lugares = _lugares(nombre)
+    for ruta in sorted([*lugares, os.path.join(DE_ANTES, nombre)], key=fecha, reverse=True):
         try:
             with open(ruta, encoding='utf-8') as f:
                 datos = json.load(f)
-            if isinstance(datos, dict):
-                return datos
         except (OSError, ValueError):
-            pass
+            continue
+        if isinstance(datos, dict):
+            if not any(os.path.exists(r) and os.path.samefile(r, ruta) for r in lugares):
+                guardar_datos(nombre, datos)
+            return datos
     return {}
 
 
@@ -76,7 +84,8 @@ def guardar_datos(nombre, datos):
 def nombre_de_rama(texto):
     """'Versión del martes' -> 'Version-del-martes'. Vacío si no queda nada que sirva."""
     texto = unicodedata.normalize('NFKD', texto).encode('ascii', 'ignore').decode()
-    return re.sub(r'[^A-Za-z0-9_]+', '-', texto).strip('-')
+    texto = re.sub(r'[^A-Za-z0-9_]+', '-', texto).strip('-')
+    return '' if texto.upper() == 'HEAD' else texto     # git se guarda ese
 
 
 def motivo_de_pip(salida):
@@ -153,8 +162,18 @@ def instalar_paquetes(paquetes):
     if code == 0:
         return True, salida
     code2, salida2 = _pip_run(paquetes, extra=["--user"])
-    combinada = salida + "\n--- Plan B (--user) ---\n" + salida2
-    return code2 == 0, combinada
+    if code2 == 0:
+        _mirar_lo_del_usuario()
+        return True, salida2
+    return False, salida + "\n--- Plan B (--user) ---\n" + salida2
+
+
+def _mirar_lo_del_usuario():
+    """La primera vez que se instala con --user, Python todavía no mira en esa carpeta: parecía que no se había instalado."""
+    try:
+        site.addsitedir(site.getusersitepackages())
+    except Exception:
+        pass
 
 
 def _apretar(evento):
@@ -183,7 +202,9 @@ class ChispitaGUI:
         self.textos = []        # (control, clave): lo que cambia al cambiar de idioma
         self._hubo_problema = self._hay_resultado = False
         self._para_recordar = None
-        self._proceso = None            # el que se puede cancelar: solo lecturas
+        self._proceso = None
+        self._lectura = 0               # la ejecución que se puede cancelar: solo lecturas. 0, ninguna
+        self._vuelta = 0                # cuántas ejecuciones van
         self._cancelado = self._sin_guardar = False
         self._respaldo_antes = None     # lo último que se podía deshacer antes de ejecutar
         self._proyecto_del_resultado = ''
@@ -315,7 +336,7 @@ class ChispitaGUI:
             else:
                 paso.mostrar('problema')
                 texto = f"{self.t('req_install_partial')} {', '.join(aun_faltan)}"
-                motivo = motivo_de_pip(estado_pip.get('out') or '')
+                motivo = self.t('req_reabrir') if estado_pip.get('ok') else motivo_de_pip(estado_pip.get('out') or '')
                 if motivo:
                     texto += "\n" + self.t('req_por_que', m=motivo)
                 estado.config(text=texto, foreground=ident.PROBLEMA)
@@ -339,7 +360,8 @@ class ChispitaGUI:
         d.abrir()
 
     def load_history(self):
-        self.history_data = leer_datos(HISTORIAL)
+        """Se vuelve a leer antes de usarlo: puede haber otra ventana anotando en el mismo."""
+        self.history_data = leer_datos(HISTORIAL) or self.history_data
 
     def save_history(self):
         guardar_datos(HISTORIAL, self.history_data)
@@ -349,7 +371,7 @@ class ChispitaGUI:
     
     def setup_window(self):
         px = self.tema.px
-        self.root.title(self.t('window_title'))
+        self._titulo()
         x0, y0, x1, y1 = self.tema.pantalla(self.root)
         barra = px(40)          # el título de la ventana
         ancho = min(px(980), x1 - x0 - px(20))
@@ -525,10 +547,16 @@ class ChispitaGUI:
     def _nombre(ruta):
         return re.split(r'[\\/]', ruta.rstrip('\\/'))[-1] or ruta
 
+    def _titulo(self):
+        """Primero la carpeta: es lo que se llega a leer en la barra de tareas."""
+        ruta = self.project_path.get().strip()
+        self.root.title(f"{self._nombre(ruta)} - {self.t('window_title')}" if ruta else self.t('window_title'))
+
     def _cambio_el_proyecto(self, *_):
         """El nombre a la vista, y lo que se había leído del otro proyecto ya no se copia."""
         ruta = self.project_path.get().strip()
         self.lbl_nombre.config(text=self._nombre(ruta))
+        self._titulo()
         self.root.after_idle(lambda: self.combo_project.winfo_exists() and self.combo_project.xview_moveto(1))
         if self.current_exports and not self.is_running and os.path.normpath(ruta) != self._proyecto_del_resultado:
             self._olvidar_resultado()
@@ -551,7 +579,7 @@ class ChispitaGUI:
         self.save_config()
 
     def update_ui_text(self):
-        self.root.title(self.t('window_title'))
+        self._titulo()
         for control, clave in self.textos:
             con_icono = 'image' in control.keys() and str(control.cget('image'))
             control.config(text=(" " if con_icono else "") + self.t(clave))
@@ -662,6 +690,12 @@ class ChispitaGUI:
             raise res['falla']
         return res['valor']
 
+    @staticmethod
+    def _de_a_uno(tarea):
+        """(si le tocó el turno, resultado). Cambiar de versión mientras otra Chispita escribe mezclaría las dos cosas."""
+        with de_a_uno() as me_toca:
+            return me_toca, tarea() if me_toca else None
+
     def execute_commands_direct(self):
         if self.is_running: return
         self.start_execution_thread()
@@ -695,6 +729,7 @@ class ChispitaGUI:
         
         # Mirar dos veces lo mismo es normal: solo se pregunta por lo que cambia algo
         cambia = any(not p.startswith('EXPORT_') for p in pedidos)
+        self.load_history()
         self._para_recordar = (proj_key, cmd_hash) if cambia else None
         if cambia and cmd_hash in self.history_data.get(proj_key, ()):
             respuesta = self.tema.preguntar('repetir', self.t('alert_dejavu_title'), self.t('alert_dejavu_msg'),
@@ -719,8 +754,10 @@ class ChispitaGUI:
         self._respaldo_antes = self._ultimo_respaldo(project) if cambia else None
 
         chispita_path = os.path.join(BASE, "chispita.py")
-        if not cambia and 'output_to' not in commands:
-            self.root.after(700, self._ofrecer_cancelar)
+        self._vuelta += 1
+        self._lectura = 0 if cambia or 'output_to' in commands else self._vuelta
+        if self._lectura:
+            self.root.after(700, self._ofrecer_cancelar, self._lectura)
 
         thread = threading.Thread(target=self._run_process, args=(chispita_path, temp_path, project))
         thread.daemon = True
@@ -731,17 +768,20 @@ class ChispitaGUI:
         datos = deshacer.ultimo(project)
         return datos and datos['dir']
 
-    def _ofrecer_cancelar(self):
-        if self._proceso and self.is_running:
+    def _ofrecer_cancelar(self, cual):
+        if self.is_running and self._lectura == cual:     # si no, esa ya terminó y ahora corre otra cosa
             self.btn_cancelar.state(["!disabled"])
             self.btn_cancelar.pack(side=tk.RIGHT, fill=tk.Y, padx=(0, self.tema.px(10)))
 
     def cancelar(self):
         """Corta una lectura larga. Solo lecturas: algo que cambia archivos no se corta a la mitad."""
+        if not self._lectura:
+            return
         self._cancelado = True
         self.btn_cancelar.state(["disabled"])
-        if self._proceso:
-            self._proceso.kill()
+        proceso = self._proceso         # el otro hilo lo suelta cuando termina
+        if proceso:
+            proceso.kill()
 
     def _ocupado(self, si):
         self.is_running = si
@@ -760,6 +800,8 @@ class ChispitaGUI:
 
             self._proceso = abrir([sys.executable, script_path, temp_path], cwd=cwd, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, env=env)
+            if self._cancelado:         # lo cancelaron antes de que llegara a arrancar
+                self._proceso.kill()
             out, err = self._proceso.communicate()
             codigo = self._proceso.returncode
             if not (self._cancelado and codigo not in TERMINO):
@@ -789,6 +831,7 @@ class ChispitaGUI:
     def _termino(self, temp_path, project, codigo):
         """Solo es un éxito si el motor llegó al final y lo dijo: que no haya mostrado errores no alcanza."""
         self._ocupado(False)
+        self._lectura = 0
         self.btn_cancelar.pack_forget()
         if os.path.exists(temp_path):
             try:
@@ -851,7 +894,7 @@ class ChispitaGUI:
 
     def _sin_comandos(self):
         """Lo pegado no es para Chispita. Casi siempre es que al chat no se le dio la guía: queda lista para copiar."""
-        with open(self._guia_corta(), encoding='utf-8') as f:
+        with open(self._guia('guia_corta'), encoding='utf-8') as f:
             guia = f.read()
         # La guía termina pidiendo que conteste "Listo": acá se espera la respuesta de verdad
         guia = guia.rstrip().rsplit("\n", 1)[0]
@@ -863,6 +906,7 @@ class ChispitaGUI:
     def _recordar(self, project):
         """Anota lo que se ejecutó bien, para avisar si se pega dos veces. Lo que falló se puede reintentar sin preguntas."""
         if self._para_recordar:
+            self.load_history()
             proyecto, huella = self._para_recordar
             hechos = self.history_data.setdefault(proyecto, [])
             if huella not in hechos:
@@ -878,6 +922,7 @@ class ChispitaGUI:
 
     def _ya_no_esta_hecho(self, project, respaldo):
         """Lo que se deshizo se puede volver a pegar sin que pregunte si repetirlo."""
+        self.load_history()
         huella = self.history_data.get('_respaldos', {}).pop(os.path.basename(respaldo), None)
         hechos = self.history_data.get(os.path.normpath(project), [])
         if huella in hechos:
@@ -899,35 +944,33 @@ class ChispitaGUI:
         def lista(rutas):
             texto = ', '.join(rutas[:6])
             return self.t('undo_y_mas', l=texto, n=len(rutas) - 6) if len(rutas) > 6 else texto
-        partes = [self.t('undo_pregunta', fecha=datos.get('fecha', ''))]
-        partes += [self.t(clave, l=lista(que[cual])) for clave, cual in (
-            ('undo_vuelven', 'vuelven'), ('undo_se_van', 'se_van'), ('undo_cambiados', 'cambiados'),
-            ('undo_papelera', 'papelera'), ('undo_bajado', 'bajado')) if que[cual]]
-        if all(p['que'] in deshacer.AJENOS for p in datos['pasos']):
-            deshacer.olvidar(datos)
-            partes.insert(1, self.t('undo_solo_ajeno'))
+        if deshacer.es_solo_ajeno(datos):
+            deshacer.ya_avisado(datos)
+            partes = [self.t('undo_solo_ajeno')]
+            partes += [self.t(f'undo_{cual}', l=lista(que[cual])) for cual in deshacer.AJENOS if que[cual]]
             if deshacer.ultimo(project):
                 partes.append(self.t('undo_sigue_lo_anterior'))
             return self.tema.avisar('aviso', self.t('undo_title'), '\n\n'.join(partes), self.t('btn_accept'))
+        partes = [self.t('undo_pregunta', fecha=datos.get('fecha', ''))]
+        if que['despues']:
+            partes.append(self.t('undo_no_es_lo_ultimo', l=lista(que['despues'])))
+        partes += [self.t(clave, l=lista(que[cual])) for clave, cual in (
+            ('undo_vuelven', 'vuelven'), ('undo_se_van', 'se_van'), ('undo_cambiados', 'cambiados'),
+            ('undo_papelera', 'papelera'), ('undo_bajado', 'bajado')) if que[cual]]
         if not self.tema.preguntar('deshacer', self.t('undo_title'), '\n\n'.join(partes), self.t('undo_boton'), self.t('btn_cancel')):
             return
         from chispita_core.io import run_git_commit
 
         def hacer():
-            with de_a_uno() as me_toca:
-                if not me_toca:
-                    return False, None, []
-                res = deshacer.deshacer(project, datos['dir'])
-                if res and res.get('cambio'):
-                    return True, res, []
-                git = {'dicho': []}
-                if res and res['commit'] and not res['fallas']:
-                    git = run_git_commit(self.t('undo_commit'), silencioso=True, cwd=project)
-            return True, res, git['dicho']
-        me_toca, res, git = self._sin_trabar(hacer)
+            res = deshacer.deshacer(project, datos['dir'])
+            if res and not res.get('cambio') and res['commit'] and not res['fallas']:
+                return res, run_git_commit(self.t('undo_commit'), silencioso=True, cwd=project)['dicho']
+            return res, []
+        me_toca, hecho = self._sin_trabar(lambda: self._de_a_uno(hacer))
         if not me_toca:
             self.log_output(self.t('undo_ocupado'))
             return self._estado('status_problem_solo', 'alerta', ident.PROBLEMA)
+        res, git = hecho
         if res is None:
             return self._avisar('undo_nada', titulo='undo_title')
         if res.get('cambio'):       # mientras miraba la pregunta se aplicó otra cosa: se pregunta por eso
@@ -989,8 +1032,8 @@ class ChispitaGUI:
         op = lambda clave, icono, accion: ident.Opcion(self.t(clave), accion, icono)
         # Pegado al botón y hacia arriba, para que no se salga de la ventana.
         self.menu_abierto = self.tema.menu(self.btn_menu, [
-            [op('menu_copy_guide_short', 'guia_corta', lambda: self.copy_guide(self._guia_corta())),
-             op('menu_copy_guide', 'guia', self.copy_guide),
+            [op('menu_copy_guide_short', 'guia_corta', lambda: self.copy_guide(self._guia('guia_corta'))),
+             op('menu_copy_guide', 'guia', lambda: self.copy_guide(self._guia('guia'))),
              op('menu_connect_claude', 'conectar', self.copy_claude_command)],
             [op('menu_overview', 'vistazo', lambda: self._mandar("EXPORT_OVERVIEW")),
              op('menu_map', 'mapa', lambda: self._mandar("EXPORT_MAP")),
@@ -1148,7 +1191,10 @@ class ChispitaGUI:
         
         from chispita_core.io import volver_a_la_principal
 
-        res = self._sin_trabar(lambda: volver_a_la_principal(project))
+        me_toca, res = self._sin_trabar(lambda: self._de_a_uno(lambda: volver_a_la_principal(project)))
+        if not me_toca:
+            self.log_output(self.t('undo_ocupado'))
+            return self._estado('status_problem_solo', 'alerta', ident.PROBLEMA)
         if res['estado'] == 'ya':
             return self.log_output(self.t('git_msg_main_already'))
         if res['guardado']:
@@ -1208,7 +1254,10 @@ class ChispitaGUI:
                         return False, f"{self.t('git_no_guarde')}\n{res['detalle']}"
                 bien, detalle = checkout_commit_as_branch(project_path, version, rama)
                 return sucio, None if bien else detalle or 'git checkout'
-            guardo, falla = self._sin_trabar(viaje)
+            me_toca, hecho = self._sin_trabar(lambda: self._de_a_uno(viaje))
+            if not me_toca:
+                return problema(re.sub(r'^\[\w+\] ', '', self.t('undo_ocupado')))
+            guardo, falla = hecho
             if guardo:
                 self.log_output(self.t('git_guarde_antes'))
             if falla:
@@ -1305,10 +1354,10 @@ class ChispitaGUI:
     def show_help(self):
         self._avisar('help_dialog_msg', 'chispita', 'help_dialog_title')
 
-    def _guia_corta(self):
-        return os.path.join(BASE, 'guia_corta_en.txt' if self.translator.language == 'en' else 'guia_corta.txt')
+    def _guia(self, cual):
+        return os.path.join(BASE, cual + ('_en.txt' if self.translator.language == 'en' else '.txt'))
 
-    def copy_guide(self, archivo="guia.txt"):
+    def copy_guide(self, archivo):
         guide_path = os.path.join(BASE, archivo)
         if os.path.exists(guide_path):
             try:

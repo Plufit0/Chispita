@@ -69,7 +69,8 @@ def deshacer(carpeta='.'):
 def contar_deshacer(res):
     """(salió_bien, texto) de lo que devolvió deshacer(): solo es un éxito si volvió todo."""
     ajeno = any(res['resumen'][cual] for cual in d_ajenos)
-    partes = [_t('undo_falla', ruta=ruta, e=motor_io.en_palabras(e)) for ruta, e in res['fallas']]
+    partes = [_t('undo_no_es_lo_ultimo', l=', '.join(res['resumen']['despues']))] if res['resumen']['despues'] else []
+    partes += [_t('undo_falla', ruta=ruta, e=motor_io.en_palabras(e)) for ruta, e in res['fallas']]
     if res['perdidos']:
         partes.append(_t('undo_perdidos', l=', '.join(res['perdidos'])))
     if res['solo_ajeno']:

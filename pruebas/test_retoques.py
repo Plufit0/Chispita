@@ -1,0 +1,205 @@
+"""Lo que faltaba de la revisión crítica (docs/CHISPITA_RETOQUES.md): el motor y la consola."""
+import os
+import random
+import subprocess
+import sys
+
+import pytest
+from conftest import RAIZ
+from test_nunca_mentir import FIN, bloque, como_esta, crear, p, papelera  # noqa: F401
+
+import chispita
+from chispita_core import acciones, deshacer, ops, utils
+from chispita_core.i18n import translator
+
+
+def aplicar(texto):
+    return chispita.procesar_supertexto(texto, auto_commit=False)
+
+
+# Deshacer
+
+@pytest.mark.parametrize('texto', [
+    bloque('ELIMINAR:d') + crear('d/nuevo.txt', 'n'),
+    bloque('ELIMINAR:d') + crear('d/1.txt', 'otro'),
+    bloque('ELIMINAR:viejo.py') + bloque('BATCH_MOVE', 'src/uno.py -> viejo.py'),
+    bloque('ELIMINAR:d') + bloque('BATCH_MOVE', 'src -> d')])
+def test_lo_que_hizo_chispita_no_es_un_cambio_de_la_persona(p, texto):  # noqa: F811
+    antes = como_esta(p)
+    assert aplicar(texto)['bien']
+    assert deshacer.resumen(deshacer.ultimo('.'))['cambiados'] == []
+    res = deshacer.deshacer('.')
+    assert not res['fallas'] and not res['guardado'] and como_esta(p) == antes
+
+
+def test_lo_que_agrego_la_persona_si_se_dice_y_se_guarda(p):    # noqa: F811
+    aplicar(bloque('ELIMINAR:d') + crear('d/nuevo.txt', 'n'))
+    (p / 'd' / 'mio.txt').write_text('mío')
+    assert deshacer.resumen(deshacer.ultimo('.'))['cambiados'] == ['d']
+    res = deshacer.deshacer('.')
+    assert any('mio.txt' in fs for _, _, fs in os.walk(res['guardado'])) or (p / 'd' / 'mio.txt').exists()
+
+
+def test_reintentar_deshacer_con_archivos_trabados(p, monkeypatch):     # noqa: F811
+    """Borrar y volver a crear en la misma respuesta, con cualquiera de los archivos trabado en los primeros intentos."""
+    trabados, llevar, copiar = set(), deshacer.llevar, deshacer.shutil.copyfile
+
+    def mirar(*rutas):
+        for t in trabados:
+            for r in map(os.path.abspath, rutas):
+                if t == r or t.startswith(r + os.sep):
+                    raise PermissionError(13, 'trabado', r)
+    monkeypatch.setattr(deshacer, 'llevar', lambda a, b, *o, **k: (mirar(a, b), llevar(a, b, *o, **k))[1])
+    monkeypatch.setattr(deshacer.shutil, 'copyfile', lambda a, b, **k: (mirar(b), copiar(a, b, **k))[1])
+    antes, azar, fallas = como_esta(p), random.Random(7), 0
+    for _ in range(60):
+        assert aplicar(bloque('ELIMINAR:app.py') + crear('app.py', 'x = 1') + crear('src/uno.py', 'dos') + bloque('ELIMINAR:d')
+                       + crear('d/1.txt', 'otro'))['bien']
+        for intento in range(4):
+            trabados.clear()
+            if intento < 3:
+                trabados.update(str(p / r) for r in azar.sample(['app.py', 'src/uno.py', 'd/1.txt', 'd/2.txt'], 2))
+            res = deshacer.deshacer('.')
+            if not res['fallas']:
+                break
+            fallas += 1
+        trabados.clear()
+        assert not res['fallas'] and not res['perdidos'] and como_esta(p) == antes and deshacer.ultimo('.') is None
+    assert fallas > 60, 'no se llegó a probar el reintento'
+
+
+def test_reintentar_deshacer_no_deja_carpetas_vacias(p, monkeypatch):   # noqa: F811
+    """La carpeta nueva no se pudo sacar en el primer intento porque adentro quedaba algo trabado."""
+    antes, llevar = como_esta(p), deshacer.llevar
+    assert aplicar(bloque('BATCH_MOVE', 'app.py -> x/\nviejo.py -> x/'))['bien']
+
+    def trabado(de, a):
+        if os.path.basename(de) == 'viejo.py':
+            raise PermissionError(13, 'trabado', de)
+        return llevar(de, a)
+    monkeypatch.setattr(deshacer, 'llevar', trabado)
+    assert deshacer.deshacer('.')['fallas'] and (p / 'app.py').exists()
+    monkeypatch.setattr(deshacer, 'llevar', llevar)
+    assert not deshacer.deshacer('.')['fallas'] and como_esta(p) == antes and not (p / 'x').exists()
+
+
+def test_reintentar_deshacer_no_se_lleva_una_carpeta_que_estaba_vacia(p, monkeypatch):   # noqa: F811
+    (p / 'c').mkdir()
+    aplicar(bloque('ELIMINAR:c') + crear('c/1.txt', 'x') + crear('viejo.py', 'nuevo'))
+    copiar = deshacer.shutil.copyfile
+    monkeypatch.setattr(deshacer.shutil, 'copyfile', lambda a, b, **k: (_ for _ in ()).throw(PermissionError(13, 'trabado', b)))
+    assert deshacer.deshacer('.')['fallas']
+    monkeypatch.setattr(deshacer.shutil, 'copyfile', copiar)
+    assert not deshacer.deshacer('.')['fallas'] and (p / 'c').is_dir() and (p / 'viejo.py').read_text() == 'x\n'
+
+
+def test_despues_de_la_papelera_dice_que_no_es_lo_ultimo(p, papelera):  # noqa: F811
+    aplicar(crear('n.txt', 'x'))
+    aplicar(bloque('TRASH:logs/a.tmp'))
+    bien, texto = acciones.deshacer('.')
+    assert not bien and (p / 'n.txt').exists(), 'el primero solo avisa'
+    bien, texto = acciones.deshacer('.')
+    assert translator.get('undo_no_es_lo_ultimo').format(l=os.path.join('logs', 'a.tmp')) in texto and not (p / 'n.txt').exists()
+
+
+def test_lo_que_se_hizo_despues_de_avisar_si_es_lo_ultimo(p, papelera):     # noqa: F811
+    aplicar(bloque('TRASH:logs/a.tmp'))
+    acciones.deshacer('.')
+    aplicar(crear('n.txt', 'x'))
+    assert deshacer.ultimo('.')['despues'] == []
+    bien, texto = acciones.deshacer('.')
+    assert bien and 'a.tmp' not in texto
+
+
+def test_si_no_se_puede_anotar_la_papelera_no_se_manda_nada(p, papelera, monkeypatch):   # noqa: F811
+    aplicar(crear('n.txt', 'x'))
+
+    def ajeno(self, que, ruta):
+        raise OSError(28, 'No space left on device')
+    monkeypatch.setattr(deshacer.Respaldo, 'ajeno', ajeno)
+    res = aplicar(crear('m.txt', 'x') + bloque('TRASH:logs/a.tmp'))
+    assert not res['bien'] and (p / 'logs' / 'a.tmp').exists() and os.listdir(papelera) == []
+
+
+# Un árbol de carpetas copiado de Windows
+
+@pytest.mark.parametrize('arbol', [
+    'C:.\n|   app.py\n|\n+---src\n|   |   uno.py\n|   |\n|   \\---dentro\n|           dos.py\n|\n\\---tests\n        test_uno.py',
+    '+---src\n|   \\---a\n\\---b', '\\---solo', '    \\---a\n\\---', '\\---ELIMINAR', '\\\\---a'])
+def test_un_arbol_de_windows_se_guarda_igual(p, arbol):     # noqa: F811
+    assert aplicar(crear('arbol.txt', arbol))['bien']
+    assert (p / 'arbol.txt').read_text(encoding='utf-8').rstrip('\n') == arbol
+
+
+# Dos a la vez
+
+def _otra(p, tmp_path):
+    """Otra Chispita que quiere cambiar algo ahora mismo."""
+    (tmp_path / 'otra.txt').write_text(crear('otra.txt', 'x'), encoding='utf-8')
+    return subprocess.Popen([sys.executable, '-c', f'import runpy, sys; sys.path.insert(0, {RAIZ!r})\n'
+                             'from chispita_core import utils; utils.ESPERA_TURNO = 0.3\n'
+                             f'sys.argv = ["chispita.py", {str(tmp_path / "otra.txt")!r}]\n'
+                             f'runpy.run_path({os.path.join(RAIZ, "chispita.py")!r}, run_name="__main__")'],
+                            cwd=p, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
+@pytest.mark.parametrize('falla', ['.chispita', 'temporal'])
+def test_se_encuentran_aunque_a_una_le_falle_un_lugar(p, tmp_path, monkeypatch, falla):    # noqa: F811
+    """Un antivirus con el archivo tomado un instante: cada una trababa en un lugar distinto y las dos escribían."""
+    casa = os.path.join(os.path.expanduser('~'), '.chispita')
+    abrir = open
+
+    def con_falla(ruta, *a, **k):
+        if str(ruta).endswith('chispita_en_uso.lock') and str(ruta).startswith(casa) == (falla == '.chispita'):
+            raise PermissionError(13, 'tomado', ruta)
+        return abrir(ruta, *a, **k)
+    monkeypatch.setattr(utils, 'open', con_falla, raising=False)
+    with utils.de_a_uno() as me_toca:
+        assert me_toca
+        dijo = _otra(p, tmp_path).communicate(timeout=30)[0].decode('utf-8', 'replace')
+        assert not (p / 'otra.txt').exists() and 'Traceback' not in dijo, dijo
+    dijo = _otra(p, tmp_path).communicate(timeout=30)[0].decode('utf-8', 'replace')
+    assert (p / 'otra.txt').exists(), dijo
+
+
+def test_dos_leyendo_al_mismo_archivo_no_mezclan(p, monkeypatch):   # noqa: F811
+    """Dos lecturas con el mismo output_to: queda una de las dos entera, y nada a medias."""
+    aplicar(bloque('EXPORT_INVENTORY:.', 'output_to: todo.csv\nformat: csv'))
+    entero, cambiar = (p / 'exports' / 'todo.csv').read_bytes(), os.replace
+
+    def replace(de, a):
+        if str(de).endswith('.parcial'):
+            monkeypatch.setattr(os, 'replace', cambiar)     # justo ahora termina la otra
+            ops._quizas_output_to('de la otra', {'output_to': 'todo.csv'}, '.')
+        return cambiar(de, a)
+    monkeypatch.setattr(os, 'replace', replace)
+    dicho = ops._quizas_output_to('mío', {'output_to': 'todo.csv'}, '.')
+    assert (p / 'exports' / 'todo.csv').read_text(encoding='utf-8') == 'mío' != entero and 'todo.csv' in dicho
+    assert os.listdir(p / 'exports') == ['todo.csv']
+
+
+# Los textos
+
+@pytest.fixture
+def en_ingles():
+    translator.set_language('en')
+    yield
+    translator.set_language('es')
+
+
+def test_en_ingles_los_archivos_sin_extension_tambien(p, en_ingles, capsys):    # noqa: F811
+    (p / 'LICENSE').write_text('x')
+    for i in range(80):
+        (p / 'd' / f'suelto{i}').write_text('x')
+    res = aplicar(bloque('EXPORT_OVERVIEW:.') + bloque('EXPORT_TREE:.'))
+    dicho = str(res) + capsys.readouterr().out
+    assert 'sin ext' not in dicho and dicho.count(translator.get('ops_sin_ext')) >= 2
+
+
+def test_el_readme_dice_donde_estan_las_copias_y_cuanto_ocupan():
+    with open(os.path.join(RAIZ, 'README.md'), encoding='utf-8') as f:
+        en, es = f.read().split('# Español')[-2:]
+    for parte in (en, es):
+        assert '.chispita\\deshacer' in parte and '1 GB' in parte and 'guardado-' in parte
+        assert f' {deshacer.MAX_RESPALDOS} ' in parte and deshacer.MAX_PESO == 1024 ** 3
+    assert 'problema_en.png' in en and 'problema.png' not in en

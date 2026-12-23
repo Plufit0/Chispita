@@ -59,29 +59,32 @@ def de_a_uno():
     Dos Chispita a la vez leían el mismo archivo, cada una guardaba lo suyo y se perdía el cambio de la otra. Entrega
     True cuando le toca, o False si en ESPERA_TURNO segundos la otra no terminó. Si un programa se corta, el sistema suelta
     la traba solo.
+    Traba en los dos lugares, siempre en el mismo orden: si a una le falla uno (un antivirus que lo tiene tomado), igual se
+    encuentra con la otra en el que queda.
     """
-    archivo = None
+    archivos, trabados = [], []
     for carpeta in (os.path.join(os.path.expanduser('~'), '.chispita'), tempfile.gettempdir()):
         try:
             os.makedirs(carpeta, exist_ok=True)
-            archivo = open(os.path.join(carpeta, 'chispita_en_uso.lock'), 'a+b')
-            break
+            archivos.append(open(os.path.join(carpeta, 'chispita_en_uso.lock'), 'a+b'))
         except OSError:
             continue
-    if archivo is None:                 # sin dónde escribir tampoco hay dónde guardar las copias: lo frena el respaldo
-        yield True
-        return
-    with archivo:
+    # Sin ningún lugar donde escribir tampoco hay dónde guardar las copias: lo frena el respaldo
+    try:
         limite = time.monotonic() + ESPERA_TURNO
-        while not _trabar(archivo):
-            if time.monotonic() >= limite:
-                yield False
-                return
-            time.sleep(0.1)
-        try:
-            yield True
-        finally:
+        for archivo in archivos:
+            while not _trabar(archivo):
+                if time.monotonic() >= limite:
+                    yield False
+                    return
+                time.sleep(0.1)
+            trabados.append(archivo)
+        yield True
+    finally:
+        for archivo in reversed(trabados):
             _destrabar(archivo)
+        for archivo in archivos:
+            archivo.close()
 
 
 if os.name == 'nt':
