@@ -148,7 +148,7 @@ def procesar_supertexto(contenido, dry_run=False, auto_commit=True):
     if not comandos:
         print(translator.get('cli_no_cmds'))
         return {'comandos': 0, 'results': [], 'exports': [], 'formato': 'text', 'trabado': False, 'informe': '',
-                'ensayo': '', 'avisos': [], 'quedo_hecho': [], 'bien': False}
+                'ensayo': '', 'avisos': [], 'quedo_hecho': [], 'respaldo': None, 'bien': False}
 
     config = _extraer_config(comandos)
     if dry_run:
@@ -177,7 +177,7 @@ def _procesar(comandos, config, dry_global, auto_commit, ocupado=False):
     respaldo = Respaldo('.')
     config = {k: v for k, v in config.items() if k == 'dry_run'}
     config['_respaldo'] = respaldo
-    no_volvio = None
+    no_volvio = version = None      # 'version': en cuál de git quedó guardado
     escritos = []           # lo que dejó un output_to: si algo falla después, sigue ahí
     no_movidos = []
 
@@ -303,7 +303,7 @@ def _procesar(comandos, config, dry_global, auto_commit, ocupado=False):
                 if res['estado'] == 'error':
                     anotar(cmd, 'error', res['detalle'])
                 else:
-                    con_nombre, sin_guardar = True, False
+                    con_nombre, sin_guardar, version = True, False, res.get('version') or version
                     anotar(cmd, 'ok')
 
         except Exception as e_cmd:
@@ -344,10 +344,10 @@ def _procesar(comandos, config, dry_global, auto_commit, ocupado=False):
         resumen = "; ".join(f"{len(rutas)} {tipo}" for tipo, rutas in hechos.items())
         res = run_git_commit(f"Chispita: {resumen}", silencioso=True, tocados=_tocados(hechos, resultados_json))
         avisos += res['dicho']
-        con_commit = res['estado'] == 'ok'
+        con_commit, version = res['estado'] == 'ok', res.get('version') or version
     if not trabado:
         try:
-            respaldo.cerrar(commit=con_commit or con_nombre)
+            respaldo.cerrar(commit=con_commit or con_nombre, version=version)
         except OSError:
             pass                # lo que hace falta para deshacer ya está anotado, paso por paso
 
@@ -359,6 +359,7 @@ def _procesar(comandos, config, dry_global, auto_commit, ocupado=False):
         print(translator.get('log_se_puede_deshacer'))
     return {'comandos': len(comandos), 'results': resultados_json, 'exports': exports_a_guardar,
             'formato': formato_global, 'trabado': trabado, 'bien': not mal and not trabado, 'avisos': avisos,
+            'respaldo': respaldo.dir if respaldo.se_puede() and not trabado else None,
             'quedo_hecho': [*quedo_hecho, *(donde for donde, _ in no_volvio or ())],
             'ensayo': '\n'.join([translator.get('inf_ensayo'), '', *ensayo]) if ensayo else '',
             'informe': _informe(resultados_json, trabado, quedo_hecho or no_volvio)}
@@ -422,6 +423,8 @@ def chispita_cli(archivo_supertexto):
                 res['exports'].append({'tipo': 'EXPORT_ENSAYO', 'contenido': res['ensayo']})
             if res['informe']:
                 res['exports'].append({'tipo': 'EXPORT_PROBLEMAS', 'contenido': res['informe']})
+            if res['respaldo']:         # cuál es el de esta: otra Chispita pudo hacer uno después
+                res['exports'].append({'tipo': 'RESPALDO', 'contenido': os.path.basename(res['respaldo'])})
         if res['exports']:
             _dejar_resultados(res['exports'])
         sys.stdout.flush()
@@ -448,7 +451,7 @@ def _dejar_resultados(exports):
                 json.dump(exports, f)
             return
         except OSError:
-            if lugar == lugares[-1]:
+            if lugar == lugares[-1] and any(e['tipo'] != 'RESPALDO' for e in exports):
                 raise
 
 

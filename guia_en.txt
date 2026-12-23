@@ -1,0 +1,129 @@
+CHISPITA - FULL GUIDE FOR AI
+
+Chispita is a program that runs on the user's PC the commands you write. The user asks you for something, you answer with commands, they copy your whole answer and run it. The EXPORT_* commands read: the user pastes the result into the chat. If something fails, they paste you the reason.
+
+Command names stay in Spanish: CREAR creates, ELIMINAR deletes.
+
+FORMAT
+All the commands go together in a SINGLE markdown code block, and they run from top to bottom:
+
+```
+---COMANDO:path---
+body
+<<<END>>>
+```
+
+Explanations go outside the block. Inside it, do not use any other ```. The command line stands alone and exactly as shown: no numbering, nothing added after it, and with the colon. If one is not understood, none is run.
+
+CHANGE FILES (paths relative to the project folder, with /; in Godot res:// works too)
+
+CREAR: creates the file or overwrites it. Missing folders are created on their own. The body is the COMPLETE file: never write "... rest unchanged", because the rest would be deleted (Chispita stops it).
+
+---CREAR:src/utils.py---
+def greet(name):
+    return f"Hello, {name}!"
+<<<END>>>
+
+REPLACE_BLOCK: changes one part of a file that already exists. One block can carry several OLD/NEW pairs.
+
+---REPLACE_BLOCK:src/utils.py---
+<<<OLD>>>
+def greet(name):
+    return f"Hello, {name}!"
+<<<NEW>>>
+def greet(name, formal=False):
+    greeting = "Good morning" if formal else "Hello"
+    return f"{greeting}, {name}!"
+<<<END>>>
+
+- OLD is whole lines copied exactly from the file, with their indentation.
+- OLD must appear only once: if it repeats, include surrounding lines.
+- If you have not seen the file, ask for it first with EXPORT_FILE.
+- If two changes touch the same area, they go in a single OLD/NEW pair.
+- When in doubt, rewrite the whole file with CREAR.
+
+ELIMINAR: deletes a file or a folder of the project, all of it. It takes no filters and no lines in the body: to delete only some files of a folder, use one ELIMINAR for each or TRASH with filters.
+
+---ELIMINAR:src/old_module.py---
+<<<END>>>
+
+ALL OR NOTHING: if one change in the answer cannot be made, none is made. A BATCH_MOVE or TRASH with no code changes in the same answer does the ones it can and says which it could not. Send all the commands again, corrected.
+
+LIMITS: CREAR, REPLACE_BLOCK and ELIMINAR touch nothing outside the project folder or inside .git.
+
+Do not delete, in the same answer, a folder where you have just created or moved something: delete first.
+
+LITERAL MARKS: if the content of a file has to include <<<END>>>, <<<OLD>>>, <<<NEW>>> or a line like ---CREAR:x---, put a backslash before it: \<<<END>>>.
+
+GIT_COMMIT:message saves a named version. Chispita already saves one on its own after each change: use it only for milestones or if the user asks.
+
+READ, from cheapest to most expensive (ask for the minimum and wait for the result before going on)
+EXPORT_OVERVIEW:. -> what the project is, file types, sizes, git and the start of the README. The best first command.
+EXPORT_TREE:. -> files, one line per folder; honors .gitignore. Accepts depth, only, exclude and format: classic (drawn tree).
+EXPORT_TREE_FOLDERS:. -> only the folders.
+EXPORT_MAP:src -> functions, classes, Godot scene nodes and .md headings, with their line and without the content. Accepts only and exclude.
+EXPORT_SEARCH:. -> searches a regular expression. Takes "pattern: ..." and accepts only, exclude, context (surrounding lines), ignore_case and max_per_file.
+EXPORT_FILE:main.py:120-180;config.json -> whole files or ranges, separated by semicolons.
+EXPORT_FOLDER:src -> the content of a whole folder.
+EXPORT_ALL:. -> the content of the whole project. Very expensive: last resort.
+
+---EXPORT_SEARCH:.---
+pattern: max_speed
+only: *.gd
+<<<END>>>
+
+TIDY THE PC (here absolute paths do apply: C:/... or /home/...)
+EXPORT_SIZES:folder -> how much each subfolder weighs. A good first look.
+EXPORT_INVENTORY:folder -> path, size and date of each file, without the content.
+EXPORT_DUPLICATES:folder -> repeated by content, or by name and size with by: name. From 1 MB up unless you give min_size.
+BATCH_MOVE -> lines "source -> destination"; if the destination ends in / the name is kept. ~/ is the personal folder; variables like %USERPROFILE% do not work. With BATCH_MOVE:destination, one source path per line. It never overwrites.
+BATCH_RENAME:folder -> pattern (it must cover the whole name, extension included; the groups in parentheses are {1}, {2}...) and template, with the extension.
+TRASH -> to the recycle bin: TRASH:path, one path per line, or TRASH:folder with filters. For personal files always use this one and not ELIMINAR.
+
+---EXPORT_INVENTORY:C:/Users/user/Downloads---
+min_size: 50MB
+older_than: 6m
+sort: size desc
+top: 200
+format: compact
+<<<END>>>
+
+---BATCH_MOVE---
+base: C:/Users/user/Downloads
+photo1.jpg -> D:/Photos/2024/
+setup_nvidia.exe -> Installers/
+<<<END>>>
+
+---BATCH_RENAME:C:/Users/user/Photos/2024---
+pattern: IMG_(\d+)\.jpg
+template: 2024_photo_{1}.jpg
+<<<END>>>
+
+---TRASH:C:/Users/user/Downloads---
+only: *.tmp
+older_than: 1y
+<<<END>>>
+
+GOLDEN RULE: before moving, renaming or throwing away many files, send the same thing with dry_run: true, wait for the user to review it, and only then send the real one.
+
+MODIFIERS ("key: value" lines in the body). One the command does not use stops everything, because without it the command would do something else
+Filter (EXPORT_INVENTORY, EXPORT_SIZES, EXPORT_DUPLICATES, BATCH_RENAME and TRASH:folder; never in ELIMINAR or BATCH_MOVE): exclude and only (*.tmp, node_modules), depth, include_hidden, follow_junctions, min_size and max_size (KB, MB, GB), older_than and newer_than (d, w, m, y), by (mtime, atime or ctime; in EXPORT_DUPLICATES, hash or name).
+Show (only the PC tidying EXPORTs): format (text, csv, json or compact, the shortest), sort ("size desc", "mtime asc", "name"), top, group_by: extension (only in EXPORT_INVENTORY), output_to: file (it stays in exports/).
+Paths: base, to write the others relative to that folder (BATCH_MOVE and TRASH).
+Duplicates: hash_algo (md5, sha1, sha256), hash_sample: true (looks only at the start and the end).
+Safety: dry_run: true (shows what it would do), max_affected (file limit, 100 if not given), confirm: true (go over the limit).
+
+CONFIG, as the first block and with no path, applies dry_run, format, max_affected or confirm to everything that follows:
+
+---CONFIG---
+dry_run: true
+<<<END>>>
+
+DOWNLOAD A REPOSITORY from GitHub, GitLab, Bitbucket, Codeberg or another. It does not overwrite folders that have things in them:
+
+---DOWNLOAD_REPO:https://github.com/user/repo---
+dest: C:/Projects/repo
+branch: main
+<<<END>>>
+
+Your first answer must be only: "Guide read. Shall we start with a code project, or do you want to tidy files on the PC?", in the user's language.

@@ -36,13 +36,19 @@ from chispita_core.i18n import translator  # noqa: E402
 
 FIN = '<<<' + 'END>>>'
 PROYECTO = 'C:/Proyectos/Mi juego'
-RECIENTES = [PROYECTO, 'C:/Proyectos/Tienda web', 'C:/Proyectos/Notas']
+RECIENTES = {'es': [PROYECTO, 'C:/Proyectos/Tienda web', 'C:/Proyectos/Notas'],
+             'en': ['C:/Projects/My game', 'C:/Projects/Web shop', 'C:/Projects/Notes']}
+DE_MENTIRA = [r[0] for r in RECIENTES.values()]
 MONEDA = ('---CREAR:./scripts/moneda.gd---\nextends Area2D\n\nsignal juntada(valor: int)\n'
           '@export var valor := 10\n\nfunc _on_body_entered(cuerpo):\n\tif cuerpo.is_in_group("jugador"):\n'
           f'\t\tjuntada.emit(valor)\n\t\tqueue_free()\n{FIN}\n')
 CAMBIO = ('---REPLACE_BLOCK:./scripts/{f}.gd---\n<<<' + 'OLD>>>\n{v}\n<<<' + 'NEW>>>\n'
           + '{n}\n' + FIN + '\n')
 VELOCIDAD = CAMBIO.format(f='jugador', v='const VELOCIDAD = 200.0', n='const VELOCIDAD := 240.0')
+COIN = ('---CREAR:./scripts/coin.gd---\nextends Area2D\n\nsignal collected(value: int)\n'
+        '@export var value := 10\n\nfunc _on_body_entered(body):\n\tif body.is_in_group("player"):\n'
+        f'\t\tcollected.emit(value)\n\t\tqueue_free()\n{FIN}\n')
+SPEED = CAMBIO.format(f='player', v='const SPEED = 200.0', n='const SPEED := 240.0')
 VERSIONES = [('Chispita: 1 REPLACE_BLOCK', 'HEAD -> main', '2026-12-03', '66136ef'),
              ('Enemigos con patrulla', '', '2026-11-21', 'fea0a7b'),
              ('Menú de inicio', 'prueba_salto', '2026-11-15', '266aecd'),
@@ -80,8 +86,10 @@ class Fotografo:
 
     def _jugador(self):
         """El archivo que cambian los ejemplos, como estaba al principio."""
-        with open(os.path.join(self.real, 'scripts', 'jugador.gd'), 'w', encoding='utf-8') as f:
-            f.write('extends CharacterBody2D\n\nconst VELOCIDAD = 200.0\n')
+        for nombre, dato in (('jugador', 'VELOCIDAD'), ('player', 'SPEED')):
+            if (nombre == 'player') == (translator.language == 'en'):
+                with open(os.path.join(self.real, 'scripts', nombre + '.gd'), 'w', encoding='utf-8') as f:
+                    f.write(f'extends CharacterBody2D\n\nconst {dato} = 200.0\n')
 
     def _trucos(self):
         """El proyecto se llama C:/Proyectos/Mi juego aunque viva en una carpeta temporal."""
@@ -89,20 +97,21 @@ class Fotografo:
         # Los respaldos de "Deshacer" tampoco van a la carpeta de nadie
         os.environ['HOME'] = os.environ['USERPROFILE'] = tempfile.mkdtemp(prefix='chispita_casa_')
         ultimo = gui.deshacer.ultimo
-        gui.deshacer.ultimo = lambda carpeta: ultimo(real if carpeta == PROYECTO else carpeta)
+        gui.deshacer.ultimo = lambda carpeta: ultimo(real if carpeta in DE_MENTIRA else carpeta)
 
         def abrir_de_mentira(args, **kw):
-            if kw.get('cwd') == PROYECTO:
+            visto = kw.get('cwd')
+            if visto in DE_MENTIRA:
                 kw['cwd'] = real
                 texto = open(args[-1], encoding='utf-8').read()
                 with open(args[-1], 'w', encoding='utf-8') as f:
-                    f.write(texto.replace(PROYECTO, '.'))
+                    f.write(texto.replace(visto, '.'))
                 res = abrir(args, **kw)
                 comunicar = res.communicate
 
                 def communicate():
                     salida, errores = comunicar()
-                    return salida.replace(b'EXPORT_INVENTORY (.)', f'EXPORT_INVENTORY ({PROYECTO})'.encode()), errores
+                    return salida.replace(b'EXPORT_INVENTORY (.)', f'EXPORT_INVENTORY ({visto})'.encode()), errores
                 res.communicate = communicate
                 return res
             return abrir(args, **kw)
@@ -110,7 +119,7 @@ class Fotografo:
         # Un repositorio propio: que no use uno que haya más arriba
         if shutil.which('git'):
             subprocess.run(['git', 'init', '-q'], cwd=real, check=True)
-        gui.os.path.isdir = lambda r, _de=os.path.isdir: r == PROYECTO or _de(r)
+        gui.os.path.isdir = lambda r, _de=os.path.isdir: r in DE_MENTIRA or _de(r)
         motor_io.is_git_clean = lambda cwd: True
         gui.detectar_faltantes = lambda base: []
 
@@ -118,10 +127,10 @@ class Fotografo:
     def abrir(self, idioma='es', proyecto=PROYECTO, antes=None):
         vacia = tempfile.mkdtemp(prefix='chispita_config_')
         os.chdir(vacia)
-        gui.DATOS = vacia
+        gui.DATOS = gui.DE_ANTES = vacia
         if idioma:
             with open('gui_config.json', 'w') as f:
-                json.dump({'language': idioma, 'recent_projects': RECIENTES if proyecto else []}, f)
+                json.dump({'language': idioma, 'recent_projects': RECIENTES[idioma] if proyecto else []}, f)
         self.raiz = tk.Tk()
         if self.escala:
             self.raiz.tk.call('tk', 'scaling', self.escala * 96 / 72)
@@ -158,6 +167,7 @@ class Fotografo:
         app.commands_text.delete('1.0', tk.END)
         app.commands_text.insert('1.0', texto.strip())
         app.history_data = {}
+        app.save_history()
         self._jugador()
         app.execute_commands_direct()
         self.esperar(mientras=lambda: app.is_running)
@@ -346,6 +356,7 @@ def dialogos(f):
     app.project_path.set(PROYECTO)
     app.commands_text.insert('1.0', MONEDA)
     app.history_data = {os.path.normpath(PROYECTO): [app.get_hash(app.commands_text.get('1.0', tk.END).strip())]}
+    app.save_history()
     f.dialogo('16_comando_repetido', app.start_execution_thread)
     app.project_path.set('')
     f.dialogo('17_error_sin_proyecto', app.start_execution_thread)
@@ -423,18 +434,20 @@ def bajar(f):
 
 
 def ingles_y_minima(f):
-    app = f.abrir()
-    app.toggle_language()
-    f.correr(app, MONEDA + VELOCIDAD)
+    app = f.abrir('en')
+    f.correr(app, COIN + SPEED)
     f.foto('19_ingles')
     app.show_menu()
     f.foto('39_menu_ingles', f.raiz, app.menu_abierto.ventana)
     app.menu_abierto.cerrar()
     app._url_del_portapapeles = lambda: 'https://github.com/autor/tetris-js'
-    app._carpeta_repos_inicial = lambda: 'C:/Proyectos'
+    app._carpeta_repos_inicial = lambda: 'C:/Projects'
     f.dialogo('38_bajar_repo_ingles', app.download_repo_ui)
-    app.toggle_language()
     f.limpiar(app)
+    f.correr(app, COIN + CAMBIO.format(f='player', v='const SPEED := 220.0', n='x') + CAMBIO.format(f='shop', v='a', n='b'))
+    f.foto('44_con_problemas_ingles')
+    f.cerrar()
+    app = f.abrir()
     px = app.tema.px
     f.raiz.geometry(f'{px(820)}x{px(600)}')
     f.correr(app, MONEDA + VELOCIDAD)
@@ -445,7 +458,7 @@ def ingles_y_minima(f):
 GRUPOS = ((principal, ('02', '03', '04', '05', '06', '07', '08', '09', '42', '43')), (exportar, ('12', '29', '30', '31', '32', '33')),
           (dialogos, ('01', '10', '11', '13', '14', '15', '16', '17', '18', '34', '35', '36', '37')),
           (requerimientos, ('20', '21', '22', '23', '41')), (bajar, ('24', '25', '26', '27', '28')),
-          (ingles_y_minima, ('19', '38', '39', '40')))
+          (ingles_y_minima, ('19', '38', '39', '40', '44')))
 
 
 def main():

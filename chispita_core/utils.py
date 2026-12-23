@@ -1,3 +1,4 @@
+import errno
 import os
 import re
 import shutil
@@ -51,6 +52,8 @@ def a_la_vez(*tareas):
 
 
 ESPERA_TURNO = 20.0
+# Cualquier otro error es que ahí no se puede trabar (algunas carpetas de red): no es que haya otra Chispita
+OCUPADO = (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK, errno.EDEADLK, getattr(errno, 'EDEADLOCK', errno.EDEADLK))
 
 
 @contextmanager
@@ -59,29 +62,33 @@ def de_a_uno():
     Dos Chispita a la vez leían el mismo archivo, cada una guardaba lo suyo y se perdía el cambio de la otra. Entrega
     True cuando le toca, o False si en ESPERA_TURNO segundos la otra no terminó. Si un programa se corta, el sistema suelta
     la traba solo.
+    Traba en los dos lugares, siempre en el mismo orden: si a una le falla uno (un antivirus que lo tiene tomado), igual se
+    encuentra con la otra en el que queda.
     """
-    archivo = None
+    archivos, trabados = [], []
     for carpeta in (os.path.join(os.path.expanduser('~'), '.chispita'), tempfile.gettempdir()):
         try:
             os.makedirs(carpeta, exist_ok=True)
-            archivo = open(os.path.join(carpeta, 'chispita_en_uso.lock'), 'a+b')
-            break
+            archivos.append(open(os.path.join(carpeta, 'chispita_en_uso.lock'), 'a+b'))
         except OSError:
             continue
-    if archivo is None:                 # sin dónde escribir tampoco hay dónde guardar las copias: lo frena el respaldo
-        yield True
-        return
-    with archivo:
+    # Sin ningún lugar donde escribir tampoco hay dónde guardar las copias: lo frena el respaldo
+    try:
         limite = time.monotonic() + ESPERA_TURNO
-        while not _trabar(archivo):
-            if time.monotonic() >= limite:
-                yield False
-                return
-            time.sleep(0.1)
-        try:
-            yield True
-        finally:
+        for archivo in archivos:
+            while (trabo := _trabar(archivo)) is False:
+                if time.monotonic() >= limite:
+                    yield False
+                    return
+                time.sleep(0.1)
+            if trabo:
+                trabados.append(archivo)
+        yield True
+    finally:
+        for archivo in reversed(trabados):
             _destrabar(archivo)
+        for archivo in archivos:
+            archivo.close()
 
 
 if os.name == 'nt':
@@ -92,8 +99,8 @@ if os.name == 'nt':
             archivo.seek(0)
             msvcrt.locking(archivo.fileno(), msvcrt.LK_NBLCK, 1)
             return True
-        except OSError:
-            return False
+        except OSError as e:
+            return False if e.errno in OCUPADO else None
 
     def _destrabar(archivo):
         archivo.seek(0)
@@ -105,8 +112,8 @@ else:
         try:
             fcntl.flock(archivo, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return True
-        except OSError:
-            return False
+        except OSError as e:
+            return False if e.errno in OCUPADO else None
 
     def _destrabar(archivo):
         fcntl.flock(archivo, fcntl.LOCK_UN)

@@ -61,15 +61,17 @@ def deshacer(carpeta='.'):
         if not me_toca:
             return False, _t('undo_ocupado')
         res = d.deshacer(carpeta)
+        otra = d.en_otra_version(carpeta) if res is None else None
     if res is None:
-        return False, _t('undo_nada').split('\n')[0]
+        return False, _t('undo_otra_version', r=otra) if otra else _t('undo_nada').split('\n')[0]
     return contar_deshacer(res)
 
 
 def contar_deshacer(res):
     """(salió_bien, texto) de lo que devolvió deshacer(): solo es un éxito si volvió todo."""
     ajeno = any(res['resumen'][cual] for cual in d_ajenos)
-    partes = [_t('undo_falla', ruta=ruta, e=motor_io.en_palabras(e)) for ruta, e in res['fallas']]
+    partes = [_t('undo_no_es_lo_ultimo', l=', '.join(res['resumen']['despues']))] if res['resumen']['despues'] else []
+    partes += [_t('undo_falla', ruta=ruta, e=motor_io.en_palabras(e)) for ruta, e in res['fallas']]
     if res['perdidos']:
         partes.append(_t('undo_perdidos', l=', '.join(res['perdidos'])))
     if res['solo_ajeno']:

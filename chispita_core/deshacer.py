@@ -24,6 +24,7 @@ from chispita_core.utils import borrar_carpeta
 MAX_RESPALDOS = 20              # por proyecto
 MAX_PESO = 1024 ** 3            # entre todos los de un proyecto; el último se guarda siempre
 PASOS = 'pasos.jsonl'
+DESHECHOS = 'deshechos.txt'
 AJENOS = ('papelera', 'bajado')
 
 
@@ -183,10 +184,10 @@ class Respaldo:
         """Si hay algo que "Deshacer lo último" pueda volver atrás."""
         return any(p['que'] not in AJENOS for p in self.pasos)
 
-    def cerrar(self, commit=False):
+    def cerrar(self, commit=False, version=None):
         if self.dir is None:
             return
-        self._anotar({'huellas': self.huellas, 'commit': commit})
+        self._anotar({'huellas': self.huellas, 'commit': commit, 'version': version})
         self._anotar({'peso': self.peso})       # al final, para leer solo eso al hacer lugar
         self._soltar()
         _podar(os.path.dirname(self.dir))
@@ -211,7 +212,7 @@ def _tirar(carpeta):
 
 def _leer(carpeta):
     """{'carpeta', 'fecha', 'pasos', 'huellas', 'peso', 'commit'} de un respaldo, o None si no sirve."""
-    datos, deshechos = {'dir': carpeta, 'pasos': [], 'huellas': {}, 'peso': 0, 'commit': False}, set()
+    datos, deshechos = {'dir': carpeta, 'pasos': [], 'huellas': {}, 'peso': 0, 'commit': False}, []
     try:
         with open(os.path.join(carpeta, PASOS), encoding='utf-8') as f:
             for renglon in f:
@@ -226,17 +227,27 @@ def _leer(carpeta):
                 elif 'listo' in dato:
                     datos['pasos'][dato['listo']]['listo'] = True
                 elif 'deshecho' in dato:
-                    deshechos.add(dato['deshecho'])
+                    deshechos.append(dato['deshecho'])
+                elif 'avisado' in dato:
+                    datos['avisado'] = True
                 else:
                     datos.update(dato)
     except (OSError, LookupError):
         return None
     # Lo que ya volvió en un intento anterior no se toca de nuevo: ahora ahí está lo de antes
-    for p in datos['pasos']:
-        if p['n'] in deshechos and p['que'] == 'escrito':
+    datos['sobran'] = []
+    for p in [p for n in deshechos for p in datos['pasos'] if p['n'] == n]:
+        if p['que'] == 'escrito':
             datos['huellas'].pop(p['ruta'], None)
+        datos['sobran'] = _sobran(datos['sobran'], p)
     datos['pasos'] = [p for p in datos['pasos'] if p['n'] not in deshechos]
     return datos if datos['pasos'] else None
+
+
+def _sobran(antes, p):
+    """Las carpetas que Chispita había creado y ya no van, después de deshacer ese paso."""
+    volvio = p['ruta'] if p['que'] == 'borrado' else p.get('de')
+    return [c for c in antes if not (volvio and _adentro(c, volvio))] + p['carpetas']
 
 
 def _todos(base):
@@ -265,17 +276,57 @@ def _podar(base):
 
 
 def ultimo(carpeta):
-    """Lo último que se puede deshacer en ese proyecto, o None."""
+    """
+    Lo último que se puede deshacer en ese proyecto, o None. En 'despues', los pasos de lo que se hizo después y no se
+    deshace desde acá, porque ya se avisó o porque es de otra versión: sin eso, lo anterior pasaría por lo último.
+    """
+    despues = []
     for r in _todos(_base(carpeta)):
         datos = _leer(r)
-        if datos:
-            return datos
+        if datos and (datos.get('avisado') or _de_otra_version(carpeta, datos)):
+            despues += datos['pasos']
+        elif datos:
+            return dict(datos, despues=despues)
     return None
+
+
+def mas_nuevo(carpeta):
+    """La carpeta de la última copia, o None. Para saber si apareció una nueva, sin preguntarle nada a git."""
+    return next((r for r in _todos(_base(carpeta)) if _leer(r)), None)
+
+
+def en_otra_version(carpeta):
+    """La versión de git en la que está lo último que hizo, si no es esta; o None."""
+    return next(filter(None, (_de_otra_version(carpeta, datos) for datos in map(_leer, _todos(_base(carpeta)))
+                              if datos and not datos.get('avisado'))), None)
+
+
+def _de_otra_version(carpeta, datos):
+    """
+    El nombre de la versión donde quedó guardado eso, si en la de ahora no está; o None. Deshacerlo desde acá mezclaría las
+    dos, y al volver a la otra seguiría hecho y ya sin copia.
+    """
+    if not datos.get('version'):
+        return None
+    from chispita_core.io import version_que_lo_tiene
+    try:
+        otra = version_que_lo_tiene(carpeta, datos['version'], [r for p in datos['pasos'] for r in (p['ruta'], p.get('de')) if r])
+    except OSError:
+        return None
+    return None if otra and _esta_como_quedo(datos) else otra
+
+
+def _esta_como_quedo(datos):
+    """Si lo que escribió o movió está acá tal cual, aunque el guardado sea otro (una unión de ramas en un solo guardado)."""
+    escritos = {r: h for r, h in _como_quedo(datos).items() if h}
+    movidos = [p for p in datos['pasos'] if p.get('listo') and p['ruta'] not in escritos]
+    return bool(escritos or movidos) and all(_huella(r) == h for r, h in escritos.items()) and all(
+        os.path.lexists(p['ruta']) and not os.path.lexists(p['de']) for p in movidos)
 
 
 def resumen(datos):
     """Qué va a pasar al deshacer: {'vuelven', 'se_van', 'cambiados'}, rutas relativas y sin repetir. En 'papelera' y
-    'bajado' va lo que se hizo y no se deshace desde acá."""
+    'bajado' va lo que se hizo y no se deshace desde acá; en 'despues', eso mismo pero de ejecuciones posteriores."""
     raiz = datos.get('carpeta') or ''
 
     def corta(ruta):
@@ -292,13 +343,39 @@ def resumen(datos):
                 antes.setdefault(p['ruta'], False)
         elif p['que'] not in AJENOS:
             antes.setdefault(p['ruta'], p['copia'] is not None)
-    cambiados = [r for r, h in _como_quedo(datos).items() if h and _huella(r) not in (h, None)]
-    cambiados += [p['ruta'] for p in datos['pasos'] if p['que'] == 'borrado' and not datos['huellas'].get(p['ruta'])
-                  and os.path.lexists(p['ruta'])]
+    copias = {p['ruta']: os.path.join(datos['dir'], p['copia']) for p in datos['pasos'] if p['que'] == 'escrito' and p['copia'] is not None}
+    # Si ya está como antes no hay nada que guardar aparte
+    cambiados = [r for r, h in _como_quedo(datos).items() if h and _huella(r) not in (h, None)
+                 and not (r in copias and _huella(r) == _huella(copias[r]))]
+    cambiados += [r for r in dict.fromkeys(p['ruta'] for p in datos['pasos'] if p['que'] == 'borrado')
+                  if os.path.lexists(r) and r not in cambiados and not _lo_puso_chispita(r, datos)]
     return {'vuelven': [corta(r) for r, estaba in antes.items() if estaba],
             'se_van': [corta(r) for r, estaba in antes.items() if not estaba and os.path.lexists(r)],
             'cambiados': [corta(r) for r in cambiados],
+            'despues': [corta(p['ruta']) for p in datos.get('despues', ())],
             **{cual: [corta(p['ruta']) for p in datos['pasos'] if p['que'] == cual] for cual in AJENOS}}
+
+
+def _lo_puso_chispita(ruta, datos):
+    """Si lo que hay donde se había borrado algo es solo de Chispita: borrar una carpeta y crear un archivo adentro no es un
+    cambio de la persona."""
+    escritos, puestos = _como_quedo(datos), []
+    for p in datos['pasos']:
+        if p['que'] == 'borrado':
+            puestos = [r for r in puestos if not _adentro(r, p['ruta'])]
+        elif p['que'] == 'movido' and p.get('listo'):
+            puestos = [p['ruta'] + r[len(p['de']):] if _adentro(r, p['de']) else r for r in puestos] + [p['ruta']]
+
+    def suyo(r):
+        return r in escritos or any(_adentro(r, x) for x in puestos)
+    if suyo(ruta) or not os.path.isdir(ruta) or os.path.islink(ruta):
+        return suyo(ruta)
+    return all(suyo(os.path.join(c, n)) for c, _, fs in os.walk(ruta) for n in fs)
+
+
+def _adentro(ruta, carpeta):
+    ruta, carpeta = os.path.normcase(ruta), os.path.normcase(carpeta)
+    return ruta == carpeta or ruta.startswith(carpeta + os.sep)
 
 
 def _como_quedo(datos):
@@ -310,10 +387,9 @@ def _como_quedo(datos):
         if p['que'] == 'escrito':
             donde[p['ruta']] = p.get('huella')
         elif p['que'] == 'borrado':
-            donde = {r: h for r, h in donde.items() if r != p['ruta'] and not r.startswith(p['ruta'] + os.sep)}
+            donde = {r: h for r, h in donde.items() if not _adentro(r, p['ruta'])}
         elif p['que'] == 'movido' and p.get('listo'):
-            donde = {p['ruta'] + r[len(p['de']):] if r == p['de'] or r.startswith(p['de'] + os.sep) else r: h
-                     for r, h in donde.items()}
+            donde = {p['ruta'] + r[len(p['de']):] if _adentro(r, p['de']) else r: h for r, h in donde.items()}
     return donde
 
 
@@ -322,12 +398,19 @@ def _se_tocan(a, b):
     return a == b or a.startswith(b + os.sep) or b.startswith(a + os.sep)
 
 
-def _revertir(carpeta, pasos, huellas):
+def _revertir(carpeta, pasos, huellas, sobran=()):
     """
     Deshace los pasos, del último al primero. Devuelve (fallas, perdidos): con una falla se puede repetir, y sigue por
     donde quedó; lo perdido (la copia o el archivo movido ya no están) no tiene vuelta. Sin 'huellas' (None) se está
-    volviendo atrás en el momento: no hay cambios de la persona que cuidar.
+    volviendo atrás en el momento: no hay cambios de la persona que cuidar. 'sobran': carpetas de Chispita que en un intento
+    anterior no se pudieron sacar, porque adentro quedaba algo trabado.
     """
+    def vaciar():
+        for c in sobran:
+            try:
+                os.rmdir(c)
+            except OSError:
+                pass                                # queda algo adentro
     fallas, perdidos, huellas, trabadas = [], [], None if huellas is None else dict(huellas), []
     try:
         diario = open(os.path.join(carpeta, PASOS), 'a', encoding='utf-8')
@@ -352,11 +435,8 @@ def _revertir(carpeta, pasos, huellas):
                 perdidos.append((perdido, None))
             diario.write(json.dumps({'deshecho': p['n']}) + '\n')
             diario.flush()
-            for madre in p['carpetas']:
-                try:
-                    os.rmdir(madre)
-                except OSError:
-                    break                               # quedó algo adentro: no es de Chispita
+            sobran = _sobran(sobran, p)
+            vaciar()
     return fallas, perdidos
 
 
@@ -416,7 +496,10 @@ def _guardados(carpeta):
 
 
 def _apartar(carpeta, ruta, n, copiar=False):
-    destino = os.path.join(_guardados(carpeta), str(n))
+    destino, vez = os.path.join(_guardados(carpeta), str(n)), 1
+    while os.path.lexists(os.path.join(destino, os.path.basename(ruta))):       # lo que se apartó en un intento anterior
+        vez += 1
+        destino = os.path.join(_guardados(carpeta), f'{n}-{vez}')
     os.makedirs(destino, exist_ok=True)
     destino = os.path.join(destino, os.path.basename(ruta))
     if copiar:
@@ -440,18 +523,46 @@ def deshacer(carpeta, cual=None):
     if cual and datos['dir'] != cual:
         return {'cambio': True}
     que = resumen(datos)
-    fallas, perdidos = _revertir(datos['dir'], datos['pasos'], datos['huellas'])
+    fallas, perdidos = _revertir(datos['dir'], datos['pasos'], datos['huellas'], datos['sobran'])
     guardado = _guardados(datos['dir'])
+    solo_ajeno = es_solo_ajeno(datos)
     if not fallas:
-        olvidar(datos)
+        (ya_avisado if solo_ajeno else olvidar)(datos)
     return {'resumen': que, 'fallas': fallas, 'perdidos': [r for r, _ in perdidos], 'commit': datos['commit'],
-            'solo_ajeno': all(p['que'] in AJENOS for p in datos['pasos']), 'dir': datos['dir'],
+            'solo_ajeno': solo_ajeno, 'dir': datos['dir'],
             'quedan': not fallas and ultimo(carpeta) is not None,
             'guardado': guardado if os.path.isdir(guardado) else None}
 
 
+def es_solo_ajeno(datos):
+    return all(p['que'] in AJENOS for p in datos['pasos'])
+
+
+def ya_avisado(datos):
+    """Ya se dijo que eso no se deshace desde acá: el próximo "Deshacer lo último" va al anterior, y lo aclara."""
+    try:
+        with open(os.path.join(datos['dir'], PASOS), 'a', encoding='utf-8') as f:
+            f.write('\n' + json.dumps({'avisado': True}) + '\n')
+    except OSError:
+        pass
+
+
+def se_deshizo(carpeta, nombre):
+    """Si ese respaldo (el nombre de su carpeta) se deshizo del todo, desde donde sea."""
+    try:
+        with open(os.path.join(_base(carpeta), DESHECHOS), encoding='utf-8') as f:
+            return nombre in f.read().split()
+    except OSError:
+        return False
+
+
 def olvidar(datos):
     """Saca ese respaldo de la lista: el próximo "Deshacer lo último" va al anterior."""
+    try:
+        with open(os.path.join(os.path.dirname(datos['dir']), DESHECHOS), 'a', encoding='utf-8') as f:
+            f.write(os.path.basename(datos['dir']) + '\n')
+    except OSError:
+        pass
     try:
         with open(os.path.join(datos['dir'], PASOS), 'a', encoding='utf-8') as f:
             f.write(''.join(json.dumps({'deshecho': p['n']}) + '\n' for p in datos['pasos']))

@@ -21,11 +21,12 @@ Chispita is a desktop tool that carries what an AI writes (ChatGPT, Claude, Gemi
 
 - **It is all or nothing.** If one change in the answer cannot be made, none is made and no file is left halfway.
 - **It tells you why in plain words**, and **Copy result** leaves the explanation ready to paste to the AI, so it can correct itself.
-- **Menu > Undo the last change** puts the files back as they were, with or without git. It keeps the last 20 runs of each project, in `.chispita/deshacer` inside your user folder (`C:\Users\you\.chispita\deshacer`). What was sent to the Recycle Bin is recovered from there.
+- **Menu > Undo the last change** puts the files back as they were, with or without git. What was sent to the Recycle Bin is recovered from there.
+- **The copies for Undo** are in `.chispita/deshacer` inside your user folder (`C:\Users\you\.chispita\deshacer`). It keeps the last 20 runs of each project and up to 1 GB per project, whichever comes first; the last run is always kept, even if it weighs more. They usually take up little: only what each run changed or deleted. If you had edited something that Undo replaces, your version goes to a `guardado-…` folder in there, which does not count towards those limits and is never deleted on its own. You can delete the rest whenever you want: you only lose the chance to undo. Look inside the `guardado-…` ones first, because what is there is yours.
 - **It never says it went well if it did not do exactly what was asked.** A misspelled command, a file sent halfway or an option that command does not use stop everything, with nothing touched.
 - **`CREAR`, `REPLACE_BLOCK` and `ELIMINAR` never leave the folder you chose**, and never write inside `.git`. The PC tidying commands do work on other folders.
 
-![When something fails, it says why and changes nothing](docs/capturas/problema.png)
+![When something fails, it says why and changes nothing](docs/capturas/problema_en.png)
 
 **It saves versions on its own.** If you have [git](https://git-scm.com/), after each change Chispita saves a version of the project in that same folder and says so in the output; if the folder had no git, it starts it. Nothing is uploaded anywhere. New files that usually hold keys (`.env`, `.pem`, `credentials.json`…) or weigh more than 50 MB are left out, and it says which. With an unfinished branch merge it does not save, so as not to close it for you. They are in **Menu > Version history**.
 
@@ -113,7 +114,8 @@ Chispita lleva a los archivos de tu PC lo que escribe una IA (ChatGPT, Claude, G
 
 - **Es todo o nada.** Si un cambio de la respuesta no se puede hacer, no se hace ninguno y ningún archivo queda a medias.
 - **Te dice por qué, en palabras simples**, y **Copiar resultado** deja la explicación lista para pegársela a la IA y que se corrija.
-- **Menú > Deshacer lo último** deja los archivos como estaban, tengas git o no. Guarda las últimas 20 ejecuciones de cada proyecto, en `.chispita/deshacer` adentro de tu carpeta de usuario (`C:\Users\vos\.chispita\deshacer`). Lo que se mandó a la papelera se recupera desde ahí.
+- **Menú > Deshacer lo último** deja los archivos como estaban, tengas git o no. Lo que se mandó a la papelera se recupera desde ahí.
+- **Las copias de "Deshacer"** están en `.chispita/deshacer`, adentro de tu carpeta de usuario (`C:\Users\vos\.chispita\deshacer`). Guarda las últimas 20 ejecuciones de cada proyecto y hasta 1 GB por proyecto, lo que se cumpla primero; la última se guarda siempre, aunque pese más. En general ocupan poco: solo lo que cada ejecución cambió o borró. Si habías editado algo que "Deshacer" reemplaza, tu versión queda ahí en una carpeta `guardado-…`, que no cuenta para esos topes y nunca se borra sola. Lo demás lo podés borrar cuando quieras: solo perdés la posibilidad de deshacer. Las `guardado-…` miralas antes, porque lo que hay ahí es tuyo.
 - **Nunca dice que salió bien si no hizo exactamente lo pedido.** Un comando mal escrito, un archivo mandado por la mitad o una opción que ese comando no usa frenan todo, sin tocar nada.
 - **`CREAR`, `REPLACE_BLOCK` y `ELIMINAR` nunca salen de la carpeta que elegiste** ni escriben adentro de `.git`. Los comandos de ordenar la PC sí trabajan en otras carpetas.
 
@@ -133,7 +135,7 @@ La IA genera supertexto → Chispita ejecuta comandos → archivos del proyecto 
       └─────────── Chispita exporta datos del proyecto ────────┘
 ```
 
-## Screenshot
+## Cómo se ve
 
 ![Chispita](docs/capturas/ventana.png)
 

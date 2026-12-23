@@ -105,8 +105,8 @@ older_than: 1y
 REGLA DE ORO: antes de mover, renombrar o tirar muchos archivos, mandá lo mismo con dry_run: true, esperá que el usuario lo revise y recién ahí mandá la versión real.
 
 MODIFICADORES (renglones "clave: valor" en el cuerpo). Uno que el comando no usa frena todo, porque sin él haría otra cosa
-Filtrar (EXPORT_INVENTORY, EXPORT_SIZES, EXPORT_DUPLICATES, BATCH_RENAME y TRASH:carpeta; nunca en ELIMINAR ni BATCH_MOVE): exclude y only (*.tmp, node_modules), depth, include_hidden, follow_junctions, min_size y max_size (KB, MB, GB), older_than y newer_than (d, w, m, y), by (mtime, atime o ctime).
-Mostrar (solo los EXPORT de ordenar la PC): format (text, csv, json o compact, el más corto), sort ("size desc", "mtime asc", "name"), top, group_by: extension, output_to: archivo (queda en exports/).
+Filtrar (EXPORT_INVENTORY, EXPORT_SIZES, EXPORT_DUPLICATES, BATCH_RENAME y TRASH:carpeta; nunca en ELIMINAR ni BATCH_MOVE): exclude y only (*.tmp, node_modules), depth, include_hidden, follow_junctions, min_size y max_size (KB, MB, GB), older_than y newer_than (d, w, m, y), by (mtime, atime o ctime; en EXPORT_DUPLICATES, hash o name).
+Mostrar (solo los EXPORT de ordenar la PC): format (text, csv, json o compact, el más corto), sort ("size desc", "mtime asc", "name"), top, group_by: extension (solo en EXPORT_INVENTORY), output_to: archivo (queda en exports/).
 Rutas: base, para escribir las demás relativas a esa carpeta (BATCH_MOVE y TRASH).
 Repetidos: hash_algo (md5, sha1, sha256), hash_sample: true (mira solo el principio y el final).
 Seguridad: dry_run: true (muestra qué haría), max_affected (tope de archivos, 100 si no se indica), confirm: true (pasar el tope).
