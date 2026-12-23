@@ -221,4 +221,4 @@ def unescape_special_sequences(text):
     text = text.replace("\\" + TAG_NEW, TAG_NEW)
     text = text.replace("\\" + TAG_END, TAG_END)
     # Solo si es un encabezado: "C:\\---" o "\\---" sueltos son texto y su barra se queda
-    return re.sub(r'^([ \t]*)\\(?=---[A-Za-zÁÉÍÓÚÑñ_]+(?::[^\r\n]+)?---[ \t]*\r?$)', r'\1', text, flags=re.MULTILINE)
+    return re.sub(r'^((?:[ \t]*\d{1,3}[.)])?[ \t#*+>-]*)\\(?=---[A-Za-zÁÉÍÓÚÑñ_]+(?::[^\r\n]+)?---[ \t]*\r?$)', r'\1', text, flags=re.MULTILINE)

@@ -303,6 +303,8 @@ class Translator:
                                'en': '[ERROR] {ruta} has only {t} lines'},
             'cli_mal_escrito': {'es': 'esto parece un comando, pero no está bien escrito y no se sabe qué pide. Tiene que ser un renglón así, sin nada más: ---COMANDO:ruta---',
                                'en': 'this looks like a command, but it is not written correctly and it is unclear what it asks. It must be a line like this, with nothing else: ---COMMAND:path---'},
+            'cli_adentro': {'es': 'esto quedó adentro de otro comando: o a ese le falta su <<<' + 'END>>> bien escrito, o, si es parte del archivo, va con una barra adelante: \\---',
+                            'en': 'this ended up inside another command: either that one is missing its proper <<<' + 'END>>>, or, if it is part of the file, it needs a backslash in front: \\---'},
             'cli_crear_simulado': {'es': 'CREAR no acepta dry_run: ese renglón habría quedado escrito en el archivo. Para ensayar va un CONFIG con dry_run: true',
                                   'en': 'CREAR does not take dry_run: that line would have been written into the file. To rehearse, use a CONFIG with dry_run: true'},
             'cli_config_raro': {'es': 'CONFIG va sin ruta, y si hay más de uno no se pueden contradecir',

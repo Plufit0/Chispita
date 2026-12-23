@@ -79,7 +79,8 @@ def no_toca_nada(p, texto, capsys=None):
     '# ...', '# [...]', '# Aquí va el código existente', '# ... otras funciones ...', '# … resto igual …', '...', '# (...)',
     '# el resto del código sigue igual', '# existing code here', '# ... rest of the file unchanged', '// ... código anterior ...',
     '# TODO: el resto de las funciones acá', '# (las demás funciones no cambian)', '/* ... */', '<!-- ... -->',
-    '# [código existente]', '# Mantener el resto del código', '# -- sin cambios --'])
+    '# [código existente]', '# Mantener el resto del código', '# -- sin cambios --',
+    '# código existente', '# (el resto del archivo no cambia)'])
 def test_un_archivo_por_la_mitad_no_borra_el_resto(p, capsys, omision):
     no_toca_nada(p, crear('app.py', f'import os\n\n\ndef cargar(ruta):\n    return open(ruta).read()\n\n\n{omision}\n'), capsys)
 
@@ -132,7 +133,7 @@ def test_los_filtros_de_trash_andan(p, papelera):
 # 3. Comandos mal escritos
 
 @pytest.mark.parametrize('renglon', ['### ---CREAR:a.py---', '1. ---CREAR:a.py---', '---CREAR a.py---', '- ---CREAR:a.py---',
-                                     '> ---CREAR:a.py---', '2) ---CREAR:a.py---', '---CREAR:a.py--- (nuevo)', '### 1. `---CREAR:a.py---`'])
+                                     '> ---CREAR:a.py---', '2) ---CREAR:a.py---', '---CREAR:a.py--- (nuevo)', '---CREAR:a.py---:', '### 1. `---CREAR:a.py---`'])
 def test_lo_claro_se_entiende(p, renglon):
     res = aplicar(f'{renglon}\nx = 1\n{FIN}\n' + bloque('ELIMINAR:viejo.py'))
     assert res['bien'], res['informe']
@@ -147,6 +148,31 @@ def test_lo_claro_se_entiende(p, renglon):
     f'---MODIFICAR:app.py---\nx\n{FIN}', f'---REPLACE:app.py---\nx\n{FIN}'])
 def test_lo_que_no_es_claro_frena_todo(p, capsys, malo):
     no_toca_nada(p, bloque('ELIMINAR:viejo.py') + malo + '\n' + bloque('ELIMINAR:conf.py'), capsys)
+
+
+SIN_CERRAR = f'---REPLACE_BLOCK:conf.py---\n{OLD}\nhost = "a"\n{NEW}\nhost = "b"\n'
+
+
+@pytest.mark.parametrize('texto', [
+    SIN_CERRAR + '\n### ---CREAR:con espacio.txt---\nx\n' + FIN, SIN_CERRAR + '<<<END>>\n\n### ' + bloque('ELIMINAR:viejo.py'),
+    SIN_CERRAR + '---END---\n\n—ELIMINAR:logs—\n' + FIN, SIN_CERRAR + '<<< END >>>\n\n' + bloque('UPDATE:logs'),
+    SIN_CERRAR + '\n--- BATCH_MOVE ---\nd/1.txt -> e/\n' + FIN, SIN_CERRAR + '\n---BORRAR:src/uno.py---\n' + FIN,
+    '**---BATCH_MOVE---**\nd/1.txt -> e/\n\n' + bloque('BATCH_MOVE', 'd/2.txt -> e/')])
+def test_un_comando_tragado_por_el_anterior_frena(p, capsys, texto):
+    """Al de arriba le falta el cierre: el que sigue quedaba escrito adentro del archivo, y decía que salió bien."""
+    no_toca_nada(p, texto, capsys)
+
+
+@pytest.mark.parametrize('renglon', ['# --- DELETE: usuarios ---', '-- create: tabla', '# --- CONFIG ---', '--- título: algo ---',
+                                     '---', '// ---- CREAR ----'])
+def test_un_titulo_adentro_de_un_archivo_no_frena(p, renglon):
+    assert aplicar(crear('a.py', f'x = 1\n{renglon}\ny = 2'))['bien']
+    assert (p / 'a.py').read_text(encoding='utf-8') == f'x = 1\n{renglon}\ny = 2'
+
+
+def test_un_archivo_que_explica_los_comandos_se_escribe_con_la_barra(p):
+    assert aplicar(crear('a.md', f'Así:\n### \\---CREAR:x.py---\ncódigo\n\\{FIN}\nfin'))['bien']
+    assert (p / 'a.md').read_text(encoding='utf-8') == f'Así:\n### ---CREAR:x.py---\ncódigo\n{FIN}\nfin'
 
 
 def test_hablar_de_un_comando_no_frena(p):

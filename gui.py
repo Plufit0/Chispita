@@ -480,6 +480,7 @@ class ChispitaGUI:
         self.combo_project = ttk.Combobox(para, textvariable=self.project_path, values=self.recent_projects, width=10)
         self.combo_project.pack(fill=tk.X)
         self.combo_project.bind("<Return>", lambda e: self.save_config())
+        self.combo_project.bind("<Configure>", lambda e: self.combo_project.xview_moveto(1), add="+")
         self.combo_project.bind("<<ComboboxSelected>>", lambda e: self.save_config())
         self.combo_project.bind("<Button-1>", self._recientes)
         self.combo_project.bind("<Down>", self._recientes)

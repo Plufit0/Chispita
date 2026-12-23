@@ -102,7 +102,8 @@ _DICE_RESTO = re.compile(
 _DICE_TODO = re.compile(
     r"\b(?:resto|rest)\b.*\b" + _CODIGO + r"\b.*\b(?:igual(?:es)?|sin cambios|unchanged|same|aqu[ií]|ac[aá]|here)\b"
     r"|\b(?:resto|rest)\b.*\b(?:queda|sigue|es|va|todo) igual\b|\brest (?:is |remains |stays )?(?:unchanged|the same)\b"
-    r"|\b" + _CODIGO + r"\b.*\b(?:sin cambios|unchanged|remains? the same|(?:queda|sigue)n? igual)\b")
+    r"|\b" + _CODIGO + r"\b.*\b(?:sin cambios|unchanged|remains? the same|(?:queda|sigue)n? igual)\b"
+    r"|\b(?:resto|rest|dem[aá]s|otr[oa]s)\b.*\bno (?:cambian?|se (?:tocan?|cambian?|modifican?)|changes?)\b|\brest\b.*\b(?:doesn't|does not) change\b")
 
 
 # Estos otros pueden ser un comentario de verdad ("# cargando..."): hay que comparar además con lo que tenía el archivo.
@@ -123,6 +124,8 @@ _EN_SU_LUGAR = re.compile(
     r"\b(?:aqu[ií]|ac[aá]|here|va[n]?|goes?|insert\w*|pegar?|pon[eé]r?|mant[eé]n\w*|mantiene|conserv\w+|keep|dej[aá]r?|leave|sigue[n]?)\b.*\b" + _COSAS
     + r"\b.{0,30}\b(?:existentes?|anterior(?:es)?|original(?:es)?|actual(?:es)?|existing|previous|que ya \w+|de antes|igual(?:es)?)\W*$"
     r"|\b(?:existing|previous|original|your|tu|tus|same|mism[oa]s?|resto|rest)\b.{0,20}\b" + _COSAS + r"\b.*\b(?:here|aqu[ií]|ac[aá]|goes?|va[n]?|above|below)\b"
+    r"|^\W*(?:(?:el |the |tu |your )?(?:código|codigo|code|contenido|content|funciones|functions|m[eé]todos|methods|clases|classes|imports)"
+    r" (?:existentes?|anterior(?:es)?|original(?:es)?|de antes)|(?:existing|previous|original|other) (?:code|content|functions|methods|classes|imports))\W*$"
     r"|^\W*(?:sin cambios|no changes?|unchanged|omitted|omitid[oa]s?|(?:queda |sigue )?igual(?: que (?:antes|arriba))?|(?:the )?same(?: as (?:before|above))?"
     r"|todo lo dem[aá]s(?: \w+)?|everything else(?: \w+)*|(?:el )?resto(?: igual)?|(?:the )?rest|lo mismo(?: de antes| que antes)?)\W*$")
 _AL_FINAL_DEL_RENGLON = re.compile(r"(?<=[\s;{(])(?:#|//|/\*)[ \t]*(?=\S)")
@@ -163,7 +166,7 @@ def _que_tan_omision(renglon, antes, ruta):
         return 2 if nombra else 1 if empieza or termina else 0
     if _SOLO_PUNTOS.match(renglon):
         # En Python "..." es un cuerpo vacío si está abajo de un "def ...:"
-        return 0 if texto_comun or de_python and antes.endswith(':') else 3
+        return 1 if texto_comun else 0 if de_python and antes.endswith(':') else 3
     if _CUERPO_VACIO.search(renglon):
         return 0 if texto_comun or de_python else 3
     return 3 if _PUNTOS_ANTES.match(renglon) and _PUNTOS_DESPUES.search(renglon) and _NOMBRA_LO_VIEJO.search(renglon.lower()) else 0

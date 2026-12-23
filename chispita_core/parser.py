@@ -64,7 +64,7 @@ _RAYAS = '(?:-{2,}|-*[' + _LARGAS + ']+-*)'
 # La forma exacta, y la que se le perdona a un chatbot (solo con el nombre de un comando de verdad).
 _EXACTO = re.compile(r'^---(\w+)(?::([^\r\n]+?))?---[ \t]*\r?$', re.MULTILINE)
 _PARECIDO = re.compile(
-    '^(' + _ANTES + ')' + _RAYAS + r'[ \t]*(' + _NOMBRES + r')[ \t]*(?:[:：]([^\r\n]*?))?[ \t]*(' + _RAYAS + ')?'
+    '^(' + _ANTES + ')' + _RAYAS + r'[ \t]*(' + _NOMBRES + r')[ \t]*(?:[:：]([^\r\n]*?))?[ \t]*(?:(' + _RAYAS + ')[*_`]*[ \t]*[:：]?)?'
     + _ADORNO + r'\r?$', re.MULTILINE | re.IGNORECASE)
 # ---CREAR a.py---: sin los dos puntos
 _SIN_DOS_PUNTOS = re.compile(
@@ -156,7 +156,7 @@ class _Orden:
             self.error = 'cli_mal_escrito'              # "---ELIMINAR:src--- solo los viejos" pide otra cosa
         elif self.ruta and self.nombre in COMANDOS_CON_CONTENIDO | {'ELIMINAR', 'TRASH'} and (
                 _AGREGADO.search(self.ruta) or re.search(r'---\s|\s---|---(?:' + _NOMBRES + r')\b', self.ruta)
-                or not self.cerrado and re.search(r'\s', self.ruta)):
+                or not self.cerrado and re.search(r'\s|--', self.ruta)):
             self.error = 'cli_mal_escrito'
 
 
@@ -255,15 +255,22 @@ def _bloques(texto):
             i += 1
 
 
+def _trae_algo(orden, cuerpo):
+    """Si abajo de ese encabezado sin cierre hay algo para hacer, y no la explicación de lo que hace."""
+    if orden.nombre in COMANDOS_CON_CONTENIDO:
+        return orden.nombre == 'REPLACE_BLOCK' and bool(_OLD_PARECIDO.search(cuerpo))
+    return bool(re.search('->|→', cuerpo) or orden.nombre not in SIN_CIERRE_ALCANZA and _datos_sueltos(cuerpo))
+
+
 def _pedidos(texto):
     """Los bloques, sin las menciones: "1. ---CREAR:a.py---" en la explicación nombra al comando que está más abajo."""
     bloques = list(_bloques(texto))
     de_verdad = {(o.nombre, o.ruta) for o, _, cerrado, error, _ in bloques if not error and (cerrado or o.exacto)}
     vistos, salida = set(), []
     for b in bloques:
-        orden, _, cerrado, _, _ = b
+        orden, cuerpo, cerrado, _, _ = b
         clave = (orden.nombre, orden.ruta)
-        if orden.exacto or cerrado or not (clave in de_verdad or clave in vistos):
+        if orden.exacto or cerrado or _trae_algo(orden, cuerpo) or not (clave in de_verdad or clave in vistos):
             salida.append(b)
         vistos.add(clave)
     return salida
@@ -365,8 +372,12 @@ def _datos_sueltos(cuerpo):
 # ==========================================================================
 _MENCION = re.compile(r'(?<![\w-])(?:' + '|'.join(n.replace('_', '[ _-]') for n in sorted(COMANDOS_CONOCIDOS, key=len, reverse=True))
                       + r')(?![\w-]*\w)|' + _RAYAS + r'[ \t]*(?i:' + _NOMBRES + r')(?![^\W\d])')
-_INVENTADO = re.compile(r'^[\W\d_]*---[ \t]*([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ_]{2,})[ \t]*:[^\r\n]*\S', re.MULTILINE)
-_MARCA_SUELTA = _etiqueta('END|FIN|OLD|NEW')
+_INVENTADO = re.compile(r'^[^\w\r\n]*(?:\d+[.)][^\w\r\n]*)?---[ \t]*([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ_]{2,})[ \t]*:[^\r\n]*\S', re.MULTILINE)
+_MARCA_SUELTA, _ETIQUETA_FIN = _etiqueta('END|FIN|OLD|NEW'), _etiqueta('END|FIN')
+_SIN_RUTA = ('BATCH_MOVE', 'TRASH', 'GIT_COMMIT')
+# Adentro del contenido: algo que quiso ser el cierre, y un renglón con pinta de comando, aunque ese comando no exista
+_CIERRE_FALLADO = re.compile('^' + _ADORNO + r'(?:<+|' + _RAYAS + r'[ \t]*)(?:END|FIN)(?:>+|[ \t]*' + _RAYAS + ')?' + _ADORNO + r'\r?$', re.MULTILINE)
+_COMO_COMANDO = re.compile('^' + _ANTES + _RAYAS + r'[ \t]*[A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ_ -]{2,}(?:[ \t]*:[^\r\n]*)?', re.MULTILINE)
 
 
 def _parece_ruta(texto):
@@ -385,11 +396,16 @@ def _sospecha(renglon, m, conocidas, adentro):
     puntos = re.match(r'[ \t]*[:：]', resto)
     cierra = re.search(_RAYAS + _ADORNO + '$', resto)
     ruta = limpiar_nombre(re.split(_RAYAS + r'(?=[^\w-]|$)', resto[puntos.end():] if puntos else resto)[0].strip().strip('*_`'))
-    if (nombre, ruta or None) in conocidas:
+    if (nombre, ruta or None) in conocidas and not adentro:
         return None
     letras = re.search(r'[^\W\d_]', antes)
     if adentro:
-        clara = rayas and not letras and puntos and escrito.isupper() and nombre != 'CONFIG' and _parece_ruta(ruta)
+        # "# --- DELETE: usuarios ---" y "-- create: x" son títulos y comentarios comunes adentro de un archivo
+        clara = rayas and not letras and nombre != 'CONFIG' and (
+            puntos and _parece_ruta(ruta) and (escrito.isupper() or cierra)
+            or puntos and ruta and escrito.isupper() and re.search('---$', rayas.group())
+            or cierra and escrito.isupper() and nombre == re.sub('[ -]', '_', escrito) and (bool(ruta) or nombre in _SIN_RUTA)
+            and not ('#' in antes and rayas.group()[-1:] in ' \t'))
     elif rayas and not letras:
         clara = (puntos or cierra or _parece_ruta(ruta)) if escrito.isupper() else _parece_ruta(ruta) and (cierra or puntos)
     elif rayas:
@@ -399,13 +415,17 @@ def _sospecha(renglon, m, conocidas, adentro):
     return nombre if clara else None
 
 
+def _marcas_de_cierre(texto, desde, hasta):
+    return (m for forma in (_ETIQUETA_FIN, _CIERRE_FALLADO) for m in forma.finditer(texto, desde, hasta))
+
+
 def _sin_entender(texto, bloques):
-    """[(posición, comando, renglón)] de lo que parece un comando y no se tomó como tal."""
+    """[(posición, comando, renglón, error)] de lo que parece un comando y no se tomó como tal."""
     conocidas = {(o.nombre, o.ruta) for o, _, _, _, _ in bloques}
     halladas = []
 
     def mirar(desde, hasta, adentro=False):
-        hechos = set()
+        hechos, error = set(), 'cli_adentro' if adentro else 'cli_mal_escrito'
         for m in _MENCION.finditer(texto, desde, hasta):
             inicio = max(texto.rfind('\n', 0, m.start()) + 1, desde)
             if inicio in hechos:
@@ -415,12 +435,23 @@ def _sin_entender(texto, bloques):
             renglon = texto[inicio:min(fin if fin >= 0 else hasta, hasta)].rstrip('\r')
             nombre = len(renglon) < 500 and _sospecha(renglon, _MENCION.search(renglon), conocidas, adentro)
             if nombre:
-                halladas.append((inicio, nombre, renglon.strip()))
+                halladas.append((inicio, nombre, renglon.strip(), error))
         if adentro:
+            for m in _INVENTADO.finditer(texto, desde, hasta):
+                partes = re.search(r'---[^:]+:(.+?)---[ \t]*$', m.group())
+                if partes and re.search(r'[/\\]\S|\.\w{1,8}[ \t]*$', partes.group(1)) and _nombre_de(m.group(1)) not in COMANDOS_CONOCIDOS:
+                    halladas.append((m.start(), m.group(1), m.group().strip(), error))
+            for m in _marcas_de_cierre(texto, desde, hasta):
+                if _SIGUE_NEW.match(texto, m.start()):
+                    continue            # cerraron también el OLD
+                # Vino mal el cierre, y lo que seguía quedó adentro de este archivo
+                if _COMO_COMANDO.search(texto, m.end(), hasta) or _MARCA_SUELTA.match(texto, m.start()) and texto[m.end():hasta].strip():
+                    halladas.append((m.start(), '?', m.group().strip(), error))
+                    break
             return
         for m in _INVENTADO.finditer(texto, desde, hasta):
             if _nombre_de(m.group(1)) not in COMANDOS_CONOCIDOS:
-                halladas.append((m.start(), m.group(1), m.group().strip()))
+                halladas.append((m.start(), m.group(1), m.group().strip(), error))
         for m in _MARCA_SUELTA.finditer(texto, desde, hasta):
             # Un cierre de más, pegado al anterior, no molesta. Con algo en el medio, eso era un comando
             previos = [l for l in texto[desde:m.start()].split('\n') if not _CERCA.match(l)]
@@ -428,14 +459,14 @@ def _sin_entender(texto, bloques):
                 previos.pop()
             if previos or re.search('OLD|NEW', m.group(), re.IGNORECASE):
                 primero = next((i for i in range(len(previos) - 1, -1, -1) if not previos[i].strip()), -1) + 1
-                halladas.append((m.start(), '?', (previos[primero] if previos else m.group()).strip()[:80]))
+                halladas.append((m.start(), '?', (previos[primero] if previos else m.group()).strip()[:80], error))
                 break
     pos = 0
     for orden, cuerpo, cerrado, error, fin in bloques:
         if orden.inicio > pos:
             mirar(pos, orden.inicio)
         if cerrado and not error and orden.nombre in COMANDOS_CON_CONTENIDO and '\\' + TAG_END not in cuerpo:
-            mirar(min(orden.cuerpo, fin), fin, adentro=True)
+            mirar(min(orden.cuerpo, fin), max(orden.cuerpo, fin - len(TAG_END)), adentro=True)
         pos = max(pos, len(texto) if error == 'cli_cortado' and orden is bloques[-1][0] else fin)
     if pos < len(texto):
         mirar(pos, len(texto))
@@ -465,8 +496,8 @@ def parsear_supertexto(contenido_texto):
 
     def poner_raros(hasta):
         while raros and raros[0][0] < hasta:
-            _, nombre, renglon = raros.pop(0)
-            comandos.append({'comando': nombre, 'ruta': renglon, 'error': 'cli_mal_escrito'})
+            _, nombre, renglon, error = raros.pop(0)
+            comandos.append({'comando': nombre, 'ruta': renglon, 'error': error})
     for orden, crudo, con_cierre, error, fin in bloques:
         poner_raros(orden.inicio)
         comando, ruta = orden.nombre, orden.ruta
